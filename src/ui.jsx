@@ -1,12 +1,5 @@
 import { fmt } from './state.js'
 
-export const LEVEL_LABEL = {
-  material_lab: 'חומר במעבדה',
-  group_lab: 'קבוצת רעל במעבדה',
-  group_campus: 'קבוצת רעל בקמפוס (ההיתר)',
-  group_annual: 'כמות שנתית',
-}
-
 const TONES = {
   ok: 'bg-ok-soft text-ok',
   warn: 'bg-warn-soft text-warn',

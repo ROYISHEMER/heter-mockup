@@ -2,7 +2,9 @@
 // is waiting. Shared by the quota check screen and the request screen.
 import { safetyItems } from './state.js'
 
-const canSend = (status) => status !== 'pending' && status !== 'rejected'
+const canSend = (status) => status !== 'pending' && status !== 'rejected' && status !== 'withdrawn'
+// A decision that hands the next move back to the researcher.
+const backToYou = (status) => status === 'rejected' || status === 'returned'
 
 export function sendable(s, result) {
   const e = s.requests.exception
@@ -18,6 +20,10 @@ export function sendable(s, result) {
     failing, materials, skus,
     hasNew: Boolean(failing) || materials.length > 0 || skus.length > 0,
     pendingCount: safetyItems(s).filter((i) => i.status === 'pending').length,
+    // Pending items hold the requisition only while it is not otherwise ready.
+    blocking: result.status !== 'ready' && safetyItems(s).some((i) => i.status === 'pending'),
+    returned: [...materials, ...skus].some((l) => (s.requests.material[l.materialId] ?? s.requests.sku[l.n])?.status === 'returned')
+      || (Boolean(failing) && e?.status === 'returned'),
   }
 }
 
@@ -26,12 +32,12 @@ export function bucketOf(s, line) {
   if (line.status === 'not_hazardous') return 'pass'
   if (line.status === 'ok') {
     if (line.sku.status === 'exists') return 'pass'
-    return s.requests.sku[line.n]?.status === 'rejected' ? 'yours' : 'safety'
+    return backToYou(s.requests.sku[line.n]?.status) ? 'yours' : 'safety'
   }
   if (line.status === 'pending_material') {
-    return s.requests.material[line.materialId]?.status === 'rejected' ? 'yours' : 'safety'
+    return backToYou(s.requests.material[line.materialId]?.status) ? 'yours' : 'safety'
   }
-  if (line.status === 'needs_safety') return s.requests.exception?.status === 'rejected' ? 'yours' : 'safety'
+  if (line.status === 'needs_safety') return backToYou(s.requests.exception?.status) ? 'yours' : 'safety'
   if (line.status === 'over_quota' && s.pendingInventory[line.materialId]) return 'safety'
   return 'yours'
 }

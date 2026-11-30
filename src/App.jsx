@@ -32,10 +32,11 @@ function DemoControls({ s, dispatch }) {
         <p className="text-[13px] font-semibold text-muted">תרחישי שגיאה, לפני השליחה ל-Oracle</p>
         {[['concurrent', 'דרישה נוספת נכנסה בינתיים'], ['erpDown', 'Oracle אינה זמינה']].map(([name, label]) => (
           <label key={name} className="mt-1.5 flex items-center gap-2 text-[14px]">
-            <input type="checkbox" checked={s.flags[name]} disabled={Boolean(s.erp?.ok)} onChange={(e) => dispatch({ type: 'flag', name, value: e.target.checked })} />
+            <input type="checkbox" checked={s.flags[name]} disabled={Boolean(s.erp?.ok) || (name === 'concurrent' && s.refreshed)} onChange={(e) => dispatch({ type: 'flag', name, value: e.target.checked })} />
             {label}
           </label>
         ))}
+        {s.refreshed && !s.erp?.ok && <p className="mt-1.5 text-[13px] text-muted">הדרישה הנוספת כבר נכנסה ונספרת. היא תוסר רק באיפוס.</p>}
         <button type="button" onClick={() => { dispatch({ type: 'reset' }); box.current.open = false }}
           className="mt-4 w-full rounded-card border border-bad px-3 py-1.5 text-[14px] font-semibold text-bad">
           אפס הדגמה
@@ -101,7 +102,7 @@ export default function App() {
                 <li key={label}>
                   <button type="button" disabled={!reachable(n)} onClick={() => dispatch({ type: 'goto', step: n })}
                     aria-current={state === 'now' ? 'step' : undefined}
-                    className={`num px-3 py-2.5 text-[14px] disabled:cursor-not-allowed ${state === 'now' ? 'font-semibold text-primary shadow-[inset_0_-2px_0_var(--primary)]' : state === 'done' ? 'text-ink' : 'text-muted'}`}>
+                    className={`num px-3 py-2.5 text-[14px] disabled:cursor-not-allowed disabled:opacity-45 ${state === 'now' ? 'font-semibold text-primary shadow-[inset_0_-2px_0_var(--primary)]' : state === 'done' ? 'text-ink' : 'text-muted'}`}>
                     {n}. {label}
                   </button>
                 </li>

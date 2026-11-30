@@ -525,3 +525,55 @@ describe('the size of a quota the safety department may set', () => {
     expect(validateMaterialQuota(seed, thf, 1000000)).toMatchObject({ ok: false, maxKg: 150 })
   })
 })
+
+describe('inventory of a newly classified material', () => {
+  const state = () => ({
+    ...baseState(),
+    approvedMaterials: { thf: { quotaKg: 10, sku: 'CHM-10388-1000' } },
+    inventoryOverrides: { thf: 3 },
+  })
+
+  test('is counted at the poison group level in the lab and at the campus permit', () => {
+    const before = evaluate(seed, { ...state(), inventoryOverrides: {} }).groups.FL
+    const after = evaluate(seed, state()).groups.FL
+    expect(after.lab.totalKg).toBe(Math.round((before.lab.totalKg + 3) * 1000) / 1000)
+    expect(after.campus.totalKg).toBe(Math.round((before.campus.totalKg + 3) * 1000) / 1000)
+  })
+})
+
+describe('commitments are summed exactly', () => {
+  test('sub-gram commitments still count against the limit', () => {
+    const data = {
+      ...seed,
+      labStock: {
+        ...seed.labStock,
+        sodiumAzide: {
+          quotaKg: 1, inventoryKg: 0.4,
+          commitments: [
+            { id: 'PO-1', stage: 'open_po', kg: 0.0004 },
+            { id: 'REQ-1', stage: 'pending', kg: 0.0004 },
+          ],
+        },
+      },
+    }
+    const state = baseState()
+    state.lines = state.lines.map((l) => (l.n === 5 ? { ...l, qty: 6 } : l))
+    expect(check(line(evaluate(data, state), 5), 'material_lab').pass).toBe(false)
+  })
+})
+
+describe('what an inventory update changes at the campus permit', () => {
+  test('a transfer to another lab lowers the lab, but the material is still on campus', () => {
+    const base = evaluate(seed, baseState()).groups.FL
+    const state = { ...baseState(), inventoryOverrides: { ethanol: 5 }, campusInventoryDelta: { ethanol: 0 } }
+    const moved = evaluate(seed, state).groups.FL
+    expect(moved.lab.totalKg).toBe(Math.round((base.lab.totalKg - 7) * 1000) / 1000)
+    expect(moved.campus.totalKg).toBe(base.campus.totalKg)
+  })
+
+  test('consumption lowers both', () => {
+    const base = evaluate(seed, baseState()).groups.FL
+    const used = evaluate(seed, { ...baseState(), inventoryOverrides: { ethanol: 5 } }).groups.FL
+    expect(used.campus.totalKg).toBe(Math.round((base.campus.totalKg - 7) * 1000) / 1000)
+  })
+})

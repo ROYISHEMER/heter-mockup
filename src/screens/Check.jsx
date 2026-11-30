@@ -3,8 +3,8 @@ import { useState } from 'react'
 import * as seed from '../data/seed.js'
 import { declareInventory, maxQtyThatPasses } from '../engine/rules.js'
 import { bucketOf, sendable } from '../requests.js'
-import { allMaterials, count, currentData, engineState, fmt, fmtDate, safetyItems, units } from '../state.js'
-import { Button, Card, Field, inputCls, Kg, LEVEL_LABEL, Origin, Pill, Scale } from '../ui.jsx'
+import { allMaterials, count, currentData, engineState, fmt, fmtDate, LEVEL_LABEL, safetyItems, units } from '../state.js'
+import { Button, Card, Field, inputCls, Kg, Origin, Pill, Scale } from '../ui.jsx'
 
 const STATUS = {
   ok: ['ok', 'עובר'],
@@ -25,7 +25,7 @@ const ERRORS = {
   no_change: 'הכמות זהה למלאי הרשום כעת.',
   direction_mismatch: 'סוג האירוע אינו מתאים לכיוון השינוי. עלייה במלאי אפשרית רק כתיקון ספירה או כקבלת חומר שלא דרך רכש, וירידה אינה יכולה להירשם כקבלת חומר.',
 }
-const DECISION = { rejected: 'נדחתה', returned: 'הוחזרה להשלמה', pending: 'נשלחה וממתינה להחלטה' }
+const DECISION = { rejected: 'נדחתה', returned: 'הוחזרה להשלמה', pending: 'נשלחה וממתינה להחלטה', withdrawn: 'בוטלה' }
 
 const mine = (line) => (c) => !c.pass && (c.level === 'material_lab' || c.primaryLineN === line.n)
 
@@ -73,8 +73,8 @@ function Conditions({ line, result }) {
   if (line.training) {
     items.push([
       line.training.validUntil
-        ? `${line.training.name}, הדרכה של המזמינה, בתוקף עד ${fmtDate(line.training.validUntil)}`
-        : `${line.training.name}: למזמינה אין הדרכה רשומה`,
+        ? `${line.training.name}, הדרכה אישית של מגיש הדרישה, בתוקף עד ${fmtDate(line.training.validUntil)}`
+        : `${line.training.name}: למגיש הדרישה אין הדרכה רשומה`,
       line.training.pass,
     ])
   }
@@ -135,7 +135,7 @@ function InventoryForm({ s, line, check, dispatch, onClose }) {
       </div>
       {error && <p className="mt-2 font-semibold text-bad" role="alert">{error}</p>}
       <div className="mt-3 flex gap-2">
-        <Button onClick={submit}>עדכן וחשב מחדש</Button>
+        <Button onClick={submit}>עדכון וחישוב מחדש</Button>
         <Button kind="quiet" onClick={onClose}>ביטול</Button>
       </div>
     </div>
@@ -213,15 +213,19 @@ function MaterialProblem({ s, line, check, allowed, dispatch }) {
         <InventoryForm s={s} line={line} check={check} dispatch={dispatch} onClose={() => setOpen(false)} />
       ) : (
         <div className="mt-4 flex flex-wrap gap-2">
-          <Button onClick={() => setOpen(true)}>המלאי בפועל שונה</Button>
+          {passesAt >= 0 && <Button onClick={() => setOpen(true)}>המלאי בפועל שונה</Button>}
           {allowed > 0 && allowed < line.qty && (
             <Button kind="secondary" onClick={() => dispatch({ type: 'set_qty', n: line.n, qty: allowed, materialId: line.materialId, reason: 'התאמה לכמות המותרת במכסת החומר', result: 'עומד במכסה' })}>
-              הזמן את הכמות המותרת: {units(allowed)}
+              הזמנת הכמות המותרת: {units(allowed)}
             </Button>
           )}
         </div>
       )}
-      {allowed === 0 && !pending && <p className="mt-3 text-muted">אין כרגע כמות שעומדת במכסה. אפשר לעדכן מלאי, או להסיר את השורה.</p>}
+      {allowed === 0 && !pending && (
+        <p className="mt-3 text-muted">
+          {passesAt >= 0 ? 'אין כרגע כמות שעומדת במכסה. אפשר לעדכן את המלאי בפועל, או להסיר את השורה.' : 'אין כמות שעומדת במכסה שנקבעה לחומר. אפשר להסיר את השורה, או לפנות למחלקת הבטיחות לגבי המכסה.'}
+        </p>
+      )}
     </div>
   )
 }
@@ -251,7 +255,7 @@ function HardProblem({ line, check, allowed, dispatch }) {
       <div className="mt-4">
         {allowed > 0 ? (
           <Button onClick={() => dispatch({ type: 'set_qty', n: line.n, qty: allowed, materialId: line.materialId, reason: annual ? 'התאמה לכמות השנתית המותרת' : 'התאמה לכמות המותרת בהיתר הקמפוס', result: 'עומד בהיתר' })}>
-            הזמן את הכמות המותרת כרגע: {units(allowed)}
+            הזמנת הכמות המותרת כרגע: {units(allowed)}
           </Button>
         ) : <span className="font-semibold">אין כרגע כמות מותרת להזמנה.</span>}
       </div>
@@ -263,6 +267,7 @@ function GroupProblem({ s, line, check, allowed, campus, dispatch }) {
   const group = seed.poisonGroups[check.groupId]
   const e = s.requests.exception
   const requested = e?.groupId === check.groupId ? e.status : null
+  const otherPending = e && e.groupId !== check.groupId && e.status === 'pending'
   return (
     <div className="mt-1">
       <p className="rounded-card bg-warn-soft p-3.5 text-warn">
@@ -282,13 +287,14 @@ function GroupProblem({ s, line, check, allowed, campus, dispatch }) {
       </table>
       <p className="mt-3">מכסת מעבדה היא הקצאה פנימית, ומחלקת הבטיחות רשאית להגדיל אותה כל עוד נשאר מקום בהיתר הקמפוס. כרגע בהיתר: <span className="num">{fmt(campus.totalKg)} מתוך {fmt(campus.limitKg)} ק״ג</span>.</p>
       {requested === 'pending' && <p className="mt-3 rounded-card bg-sunken p-3.5 font-semibold">בקשת הגדלת המכסה נשלחה וממתינה להחלטת מחלקת הבטיחות.</p>}
+      {otherPending && <p className="mt-3 rounded-card bg-sunken p-3.5 font-semibold">בקשת הגדלה למכסת {seed.poisonGroups[e.groupId].name} ממתינה כרגע להחלטה. אפשר לבקש הגדלה נוספת אחרי שתתקבל.</p>}
       <div className="mt-4 flex flex-wrap gap-2">
-        {requested !== 'pending' && (
-          <Button onClick={() => dispatch({ type: 'goto', step: 4 })}>{requested ? 'בקש שוב הגדלת מכסה' : 'בקש הגדלת מכסה'}</Button>
+        {requested !== 'pending' && !otherPending && (
+          <Button onClick={() => dispatch({ type: 'goto', step: 4 })}>{requested && requested !== 'withdrawn' && requested !== 'approved' ? 'בקשה חוזרת להגדלת מכסה' : 'בקשת הגדלת מכסה'}</Button>
         )}
         {allowed > 0 && allowed < line.qty && (
           <Button kind="secondary" onClick={() => dispatch({ type: 'set_qty', n: line.n, qty: allowed, materialId: line.materialId, reason: 'התאמה לכמות המותרת במכסת המעבדה', result: 'עומד במכסה' })}>
-            הזמן את הכמות המותרת כרגע: {units(allowed)}
+            הזמנת הכמות המותרת כרגע: {units(allowed)}
           </Button>
         )}
       </div>
@@ -324,6 +330,11 @@ function LineCard({ s, line, result, open, onToggle, dispatch }) {
     text = 'נדרש סיווג בבטיחות'
   } else if (line.status === 'needs_safety' && refused[s.requests.exception?.status]) {
     [tone, text] = [s.requests.exception.status === 'rejected' ? 'bad' : 'warn', `בקשת ההגדלה ${s.requests.exception.status === 'rejected' ? 'נדחתה' : 'הוחזרה להשלמה'}`]
+  } else if (line.status === 'needs_safety' && s.requests.exception?.status === 'pending') {
+    text = 'ממתין להחלטת הבטיחות'
+  }
+  const SKU_PILL = {
+    rejected: ['bad', 'בקשת המק״ט נדחתה'], returned: ['warn', 'בקשת המק״ט הוחזרה להשלמה'], pending: ['info', 'ממתין למק״ט'],
   }
   const problems = line.checks.filter(mine(line))
   const allowed = problems.length ? maxQtyThatPasses(currentData(s), engineState(s), line.n) : line.qty
@@ -336,6 +347,9 @@ function LineCard({ s, line, result, open, onToggle, dispatch }) {
   const resolved = line.status === 'not_hazardous' || (line.status === 'ok' && !skuNeeded)
   const groups = m ? m.groups.length : 0
   const locked = Boolean(s.erp?.ok)
+  const [invOpen, setInvOpen] = useState(false)
+  // On a line whose material quota passes, the inventory can still be corrected.
+  const passingMaterial = line.checks.find((c) => c.level === 'material_lab' && c.pass)
 
   return (
     <li className="card overflow-hidden">
@@ -348,7 +362,7 @@ function LineCard({ s, line, result, open, onToggle, dispatch }) {
             {hasChecks ? conversionText(line, m, q) : `${line.qty} × ${fmt(q.pack.size)} ${UNIT[q.pack.unit]}`}
           </span>
         </span>
-        {skuNeeded && <Pill tone={skuRequest?.status === 'rejected' ? 'bad' : 'info'}>{skuRequest?.status === 'rejected' ? 'בקשת המק״ט נדחתה' : skuRequest?.status === 'pending' ? 'ממתין למק״ט' : 'נדרש מק״ט לאריזה'}</Pill>}
+        {skuNeeded && <Pill tone={SKU_PILL[skuRequest?.status]?.[0] ?? 'info'}>{SKU_PILL[skuRequest?.status]?.[1] ?? 'נדרש מק״ט לאריזה'}</Pill>}
         {line.qty !== q.qty && <Pill tone="mute">הכמות עודכנה מ-{q.qty} ל-{line.qty}</Pill>}
         <Pill tone={tone}>{text}</Pill>
       </button>
@@ -357,10 +371,10 @@ function LineCard({ s, line, result, open, onToggle, dispatch }) {
         <div className="space-y-4 border-t border-line px-5 pt-4 pb-5">
           {materialFail && <MaterialProblem s={s} line={line} check={materialFail} allowed={allowed} dispatch={dispatch} />}
           {!materialFail && hardFail && <HardProblem line={line} check={hardFail} allowed={allowed} dispatch={dispatch} />}
-          {!materialFail && !hardFail && groupFail && (
+          {!hardFail && groupFail && (
             <GroupProblem s={s} line={line} check={groupFail} allowed={allowed} campus={result.groups[groupFail.groupId].campus} dispatch={dispatch} />
           )}
-          {line.training && !line.training.pass && <p className="rounded-card bg-bad-soft p-3.5 font-semibold text-bad">ההדרכה "{line.training.name}" של המזמינה אינה בתוקף. אי אפשר להזמין את החומר עד לחידושה.</p>}
+          {line.training && !line.training.pass && <p className="rounded-card bg-bad-soft p-3.5 font-semibold text-bad">ההדרכה "{line.training.name}" של מגיש הדרישה אינה בתוקף. אי אפשר להזמין את החומר עד לחידושה.</p>}
           {line.authorization && !line.authorization.pass && <p className="rounded-card bg-bad-soft p-3.5 font-semibold text-bad">המעבדה אינה מוסמכת לחומר הזה. יש לפנות למחלקת הבטיחות להסמכה.</p>}
 
           {line.status === 'pending_material' && (
@@ -374,7 +388,7 @@ function LineCard({ s, line, result, open, onToggle, dispatch }) {
           )}
           {line.status === 'unconfirmed' && (
             <div className="flex flex-wrap items-center gap-3">
-              <p>ה-AI לא היה בטוח בהתאמה של השורה הזו. היא אינה נספרת ואינה נשלחת עד שתאמתי אותה.</p>
+              <p>ה-AI לא היה בטוח בהתאמה של השורה הזו. היא אינה נספרת ואינה נשלחת עד לאימות.</p>
               <Button kind="secondary" onClick={() => dispatch({ type: 'goto', step: 2 })}>לאימות השורה</Button>
             </div>
           )}
@@ -392,9 +406,16 @@ function LineCard({ s, line, result, open, onToggle, dispatch }) {
             </div>
           )}
 
+          {!locked && passingMaterial && (
+            invOpen
+              ? <InventoryForm s={s} line={line} check={passingMaterial} dispatch={dispatch} onClose={() => setInvOpen(false)} />
+              : s.pendingInventory[line.materialId]
+                ? <p className="rounded-card bg-warn-soft p-3.5 font-semibold text-warn">עדכון המלאי ל-{fmt(s.pendingInventory[line.materialId].actualKg)} ק״ג נשלח לאימות מחלקת הבטיחות, ועדיין לא נספר.</p>
+                : <Button kind="quiet" className="!px-2" onClick={() => setInvOpen(true)}>עדכון מלאי בפועל, כולל חומר שהתקבל שלא דרך רכש</Button>
+          )}
           {!resolved && !locked && (
             <div className="border-t border-line pt-3">
-              <Button kind="quiet" className="!px-2 text-bad hover:!bg-bad-soft" onClick={() => dispatch({ type: 'remove_line', n: line.n })}>הסר את השורה מהדרישה</Button>
+              <Button kind="quiet" className="!px-2 text-bad hover:!bg-bad-soft" onClick={() => dispatch({ type: 'remove_line', n: line.n })}>הסרת השורה מהדרישה</Button>
             </div>
           )}
         </div>
@@ -410,7 +431,14 @@ export function Check({ s, result, dispatch }) {
   const buckets = { pass: 0, yours: 0, safety: 0 }
   for (const l of result.lines) buckets[bucketOf(s, l)] += 1
   const out = sendable(s, result)
-  const decisions = safetyItems(s).filter((i) => i.status === 'rejected' || i.status === 'returned')
+  // A refusal is shown only while the thing it refers to is still in the requisition.
+  const stillOpen = (i) => {
+    if (i.kind === 'material') return result.lines.some((l) => l.materialId === i.key && l.status === 'pending_material')
+    if (i.kind === 'sku') return result.lines.some((l) => String(l.n) === String(i.key) && l.sku?.status === 'request_needed')
+    if (i.kind === 'exception') return i.key === 'exception' && !result.groups[i.groupId].lab.pass
+    return result.lines.some((l) => l.materialId === i.key)
+  }
+  const decisions = safetyItems(s).filter((i) => (i.status === 'rejected' || i.status === 'returned') && stillOpen(i))
   const ready = result.status === 'ready'
 
   let note = 'יש שורות שדורשות טיפול שלך לפני שאפשר לשלוח.'
@@ -419,11 +447,11 @@ export function Check({ s, result, dispatch }) {
     note = 'כל השורות עומדות בכל רמות הבקרה.'
     action = <Button onClick={() => dispatch({ type: 'goto', step: 6 })}>המשך לשליחה</Button>
   } else if (out.hasNew) {
-    note = buckets.yours > 0
-      ? 'אפשר לפנות למחלקת הבטיחות כבר עכשיו. לשליחה ל-Oracle צריך לטפל גם בשורות שבסמכותך.'
+    note = out.returned ? 'יש פניות שמחלקת הבטיחות החזירה להשלמה. אפשר להשלים ולשלוח אותן שוב, או להסיר את השורות.'
+      : buckets.yours > 0 ? 'אפשר לפנות למחלקת הבטיחות כבר עכשיו. לשליחה ל-Oracle צריך לטפל גם בשורות שבסמכותך.'
       : 'כל מה שבסמכותך טופל. נותרו נושאים שבסמכות מחלקת הבטיחות.'
     action = <Button onClick={() => dispatch({ type: 'goto', step: 4 })}>המשך: פנייה למחלקת הבטיחות</Button>
-  } else if (out.pendingCount > 0) {
+  } else if (out.blocking) {
     note = buckets.yours > 0
       ? 'יש פניות שממתינות למחלקת הבטיחות, ויש שורות שדורשות טיפול שלך.'
       : 'הדרישה ממתינה להחלטת מחלקת הבטיחות.'
@@ -446,7 +474,7 @@ export function Check({ s, result, dispatch }) {
 
       {decisions.map((d) => (
         <p key={d.kind + d.key} className={`rounded-card p-3.5 ${d.status === 'rejected' ? 'bg-bad-soft text-bad' : 'bg-warn-soft text-warn'}`} role="status">
-          <strong>מחלקת הבטיחות {d.status === 'rejected' ? 'דחתה' : 'החזירה להשלמה'}: {d.label}.</strong> נימוק: {d.reason}
+          <strong>מחלקת הבטיחות {d.status === 'rejected' ? 'דחתה' : 'החזירה להשלמה'}: {d.label}.</strong> נימוק: {d.reason}{d.kind === 'inventory' ? `. עדכון המלאי ל-${fmt(d.actualKg)} ק״ג לא נכנס לתוקף.` : ''}
         </p>
       ))}
 

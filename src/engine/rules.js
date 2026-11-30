@@ -58,7 +58,8 @@ function commitmentsOf(stock, excludeId) {
     if (!seen || c.stage === 'open_po') byId.set(c.id, c)
   }
   const sources = [...byId.values()]
-  const sum = (stage) => r(sources.filter((c) => c.stage === stage).reduce((s, c) => s + c.kg, 0))
+  // Exact sums: rounding here could hide a sub-gram overage at a limit.
+  const sum = (stage) => r6(sources.filter((c) => c.stage === stage).reduce((s, c) => s + c.kg, 0))
   return { openPoKg: sum('open_po'), pendingKg: sum('pending'), sources }
 }
 
@@ -153,14 +154,22 @@ export function evaluate(data, state) {
   const groups = {}
   for (const g of Object.values(data.poisonGroups)) {
     let heldKg = 0
-    let declaredReductionKg = 0
-    for (const [id, s] of Object.entries(data.labStock)) {
-      const m = data.materials[id]
+    let campusDeltaKg = 0
+    // Catalog materials, plus materials the safety department classified during this requisition.
+    const ids = new Set([
+      ...Object.keys(data.labStock),
+      ...Object.keys(approved).filter((id) => data.proposedMaterials?.[id]),
+    ])
+    for (const id of ids) {
+      const m = data.materials[id] ?? data.proposedMaterials[id]
       if (!m?.groups.includes(g.id)) continue
+      const s = data.labStock[id] ?? { inventoryKg: 0, commitments: [] }
       const inv = inventoryOverrides[id] ?? s.inventoryKg
       const c = commitmentsOf(s, state.requisitionId)
       heldKg += inv + c.openPoKg + c.pendingKg
-      declaredReductionKg += s.inventoryKg - inv
+      // An inventory update changes the campus total too, except where the caller says
+      // otherwise (a transfer to another lab leaves the material on campus).
+      campusDeltaKg += state.campusInventoryDelta?.[id] ?? inv - s.inventoryKg
     }
     const contributions = active
       .filter((l) => l.material.groups.includes(g.id))
@@ -174,8 +183,8 @@ export function evaluate(data, state) {
       lab: limitCheck('group_lab', quotaOverrides[g.id] ?? data.labGroupQuotaKg[g.id],
         heldKg + orderKg, true, { ...extra, heldKg: r(heldKg) }),
       campus: limitCheck('group_campus', g.campusPermitKg,
-        g.campusUsedKg - declaredReductionKg + orderKg, false,
-        { ...extra, usedKg: r(g.campusUsedKg - declaredReductionKg) }),
+        g.campusUsedKg + campusDeltaKg + orderKg, false,
+        { ...extra, usedKg: r(g.campusUsedKg + campusDeltaKg) }),
       annual: limitCheck('group_annual', g.annualLimitKg, g.annualYtdKg + orderKg, false,
         { ...extra, ytdKg: g.annualYtdKg }),
     }

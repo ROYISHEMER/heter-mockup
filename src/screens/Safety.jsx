@@ -7,10 +7,12 @@ import { allMaterials, count, currentData, engineState, fmt, fmtDate, safetyItem
 import { Button, Card, Field, inputCls, Origin, Pill } from '../ui.jsx'
 
 const SAMPLE_REASON = 'סדרת מיצויים של שלושה חודשים במסגרת מענק מחקר. הכמות נדרשת מראש כדי לשמור על אצווה אחידה של הממס.'
+// The items are requests (פנייה), so the status words are feminine throughout.
 const VERDICT = {
-  approved: ['ok', 'אושר'], rejected: ['bad', 'נדחה'], returned: ['warn', 'הוחזר להשלמה'],
-  pending: ['warn', 'ממתין'], withdrawn: ['mute', 'בוטלה, אינה נדרשת עוד'],
+  approved: ['ok', 'אושרה'], rejected: ['bad', 'נדחתה'], returned: ['warn', 'הוחזרה להשלמה'],
+  pending: ['warn', 'ממתינה'], withdrawn: ['mute', 'בוטלה, אינה נדרשת עוד'],
 }
+const PREVIOUS = { rejected: 'נדחתה', returned: 'הוחזרה להשלמה', approved: 'אושרה' }
 
 function StatusList({ items }) {
   return (
@@ -23,6 +25,34 @@ function StatusList({ items }) {
         </li>
       ))}
     </ul>
+  )
+}
+
+/** After the hand-over, the request screens only say so. */
+function Submitted({ s, dispatch }) {
+  const items = safetyItems(s)
+  return (
+    <Card>
+      <h1 className="text-[22px] font-bold">הדרישה נקלטה ב-Oracle Fusion</h1>
+      <p className="mt-1 text-muted">מספר דרישה <span className="num">{s.erp.erpNumber}</span>. אין עוד פניות לשלוח עבורה.</p>
+      {items.length > 0 && <StatusList items={items} />}
+      <Button className="mt-4" onClick={() => dispatch({ type: 'goto', step: 6 })}>לשליחה ותיעוד</Button>
+    </Card>
+  )
+}
+
+/** For an item the safety department returned: its comment, and what was completed. */
+function Completion({ request, value, onChange }) {
+  if (!request) return null
+  return (
+    <div className="mt-2 rounded-card bg-warn-soft p-3">
+      <p className="text-warn"><strong>הוחזרה להשלמה.</strong> הערת מחלקת הבטיחות: {request.reason}</p>
+      <div className="mt-2">
+        <Field label="מה הושלם">
+          <input className={inputCls} value={value} onChange={(e) => onChange(e.target.value)} placeholder="למשל: צורף גיליון בטיחות מלא מהספק" />
+        </Field>
+      </div>
+    </div>
   )
 }
 
@@ -39,26 +69,32 @@ export function Request({ s, result, dispatch }) {
   const [until, setUntil] = useState(again?.until ?? '2027-02-28')
   const [reason, setReason] = useState(again?.reason ?? '')
   const [error, setError] = useState(null)
+  const [notes, setNotes] = useState({})
+  // Items the safety department returned: the researcher says what was completed.
+  const returnedOf = (kind, key) => (s.requests[kind][key]?.status === 'returned' ? s.requests[kind][key] : null)
   const group = out.failing && seed.poisonGroups[out.failing.groupId]
   const campus = out.failing && result.groups[out.failing.groupId].campus
   const requested = toKgText.trim() === '' ? NaN : Number(toKgText)
   const edit = (set) => (e) => { set(e.target.value); setError(null) }
+
+  if (s.erp?.ok) return <Submitted s={s} dispatch={dispatch} />
 
   if (!out.hasNew) {
     const items = safetyItems(s)
     const ready = result.status === 'ready'
     return (
       <Card>
-        <h1 className="text-[22px] font-bold">{out.pendingCount > 0 ? 'הפנייה כבר נשלחה וממתינה להחלטה' : 'אין נושאים חדשים למחלקת הבטיחות'}</h1>
+        <h1 className="text-[22px] font-bold">{out.blocking ? 'הפנייה כבר נשלחה וממתינה להחלטה' : 'אין נושאים חדשים למחלקת הבטיחות'}</h1>
         <p className="mt-1 text-muted">
-          {out.pendingCount > 0 ? 'אין צורך לשלוח שוב. אפשר לעקוב אחרי הסטטוס.'
-            : ready ? 'כל השורות עומדות בכל רמות הבקרה.' : 'נותרו שורות שדורשות טיפול שלך במסך בדיקת המכסה.'}
+          {out.blocking ? 'אין צורך לשלוח שוב. אפשר לעקוב אחרי הסטטוס.'
+            : ready && out.pendingCount > 0 ? 'כל השורות עומדות בכל רמות הבקרה. אימות מלאי שעדיין פתוח אצל מחלקת הבטיחות אינו מעכב את הדרישה.'
+            : ready ? 'כל השורות עומדות בכל רמות הבקרה.' : 'נותרו שורות שדורשות טיפול במסך בדיקת המכסה.'}
         </p>
         {items.length > 0 && <StatusList items={items} />}
         <div className="mt-4 flex flex-wrap gap-2">
-          {out.pendingCount > 0 && <Button onClick={() => dispatch({ type: 'goto', step: 5 })}>לסטטוס הפניות</Button>}
-          {out.pendingCount === 0 && ready && <Button onClick={() => dispatch({ type: 'goto', step: 6 })}>המשך לשליחה</Button>}
-          {out.pendingCount === 0 && !ready && <Button onClick={() => dispatch({ type: 'goto', step: 3 })}>חזרה לבדיקת המכסה</Button>}
+          {out.blocking && <Button onClick={() => dispatch({ type: 'goto', step: 5 })}>לסטטוס הפניות</Button>}
+          {!out.blocking && ready && <Button onClick={() => dispatch({ type: 'goto', step: 6 })}>המשך לשליחה</Button>}
+          {!out.blocking && !ready && <Button onClick={() => dispatch({ type: 'goto', step: 3 })}>חזרה לבדיקת המכסה</Button>}
         </div>
       </Card>
     )
@@ -72,14 +108,17 @@ export function Request({ s, result, dispatch }) {
       if (requested > limits.maxQuotaKg) return setError(`המכסה המבוקשת גדולה ממה שהיתר הקמפוס מאפשר: לכל היותר ${fmt(limits.maxQuotaKg)} ק״ג.`)
       if (!until || until <= seed.DEMO_DATE) return setError('יש לבחור תאריך תוקף עתידי.')
     }
+    const missingNote = [...out.materials.map((l) => ['material', l.materialId]), ...out.skus.map((l) => ['sku', l.n])]
+      .find(([kind, key]) => returnedOf(kind, key) && !notes[`${kind}:${key}`]?.trim())
+    if (missingNote) return setError('יש לכתוב מה הושלם בפנייה שהוחזרה.')
     return dispatch({
       type: 'send_to_safety',
       requests: {
         exception: out.failing
           ? { groupId: out.failing.groupId, fromKg: out.failing.limitKg, toKg: requested, until, reason: reason.trim(), status: 'pending' }
           : null,
-        material: Object.fromEntries(out.materials.map((l) => [l.materialId, { n: l.n, status: 'pending' }])),
-        sku: Object.fromEntries(out.skus.map((l) => [l.n, { materialId: l.materialId, status: 'pending' }])),
+        material: Object.fromEntries(out.materials.map((l) => [l.materialId, { n: l.n, status: 'pending', note: notes[`material:${l.materialId}`]?.trim() || undefined }])),
+        sku: Object.fromEntries(out.skus.map((l) => [l.n, { materialId: l.materialId, status: 'pending', note: notes[`sku:${l.n}`]?.trim() || undefined }])),
       },
     })
   }
@@ -111,7 +150,7 @@ export function Request({ s, result, dispatch }) {
               <Field label="נימוק">
                 <textarea className={inputCls} rows={3} value={reason} onChange={edit(setReason)} placeholder="למה נדרשת הכמות, ולכמה זמן" />
               </Field>
-              <button type="button" className="mt-1 text-[13.5px] text-primary underline" onClick={() => { setReason(SAMPLE_REASON); setError(null) }}>מלא נימוק לדוגמה</button>
+              <button type="button" className="mt-1 text-[13.5px] text-primary underline" onClick={() => { setReason(SAMPLE_REASON); setError(null) }}>מילוי נימוק לדוגמה</button>
             </div>
           </div>
         )}
@@ -121,10 +160,16 @@ export function Request({ s, result, dispatch }) {
             <h2 className="text-[17px] font-bold">{out.failing ? 'נשלח יחד עם הפנייה' : 'מה נשלח'}</h2>
             <ul className="mt-2 space-y-2">
               {out.materials.map((l) => (
-                <li key={l.n} className="flex flex-wrap items-center gap-2"><Pill tone="warn">חומר חדש</Pill>{allMaterials[l.materialId].name}: טיוטת רשומה לסיווג <Origin kind="ai" /></li>
+                <li key={l.n}>
+                  <div className="flex flex-wrap items-center gap-2"><Pill tone="warn">חומר חדש</Pill>{allMaterials[l.materialId].name}: טיוטת רשומה לסיווג <Origin kind="ai" /></div>
+                  <Completion request={returnedOf('material', l.materialId)} value={notes[`material:${l.materialId}`] ?? ''} onChange={(v) => { setNotes({ ...notes, [`material:${l.materialId}`]: v }); setError(null) }} />
+                </li>
               ))}
               {out.skus.map((l) => (
-                <li key={l.n} className="flex flex-wrap items-center gap-2"><Pill tone="info">מק״ט</Pill>{allMaterials[l.materialId].name}: אריזה חדשה של חומר מסווג</li>
+                <li key={l.n}>
+                  <div className="flex flex-wrap items-center gap-2"><Pill tone="info">מק״ט</Pill>{allMaterials[l.materialId].name}: אריזה חדשה של חומר מסווג</div>
+                  <Completion request={returnedOf('sku', l.n)} value={notes[`sku:${l.n}`] ?? ''} onChange={(v) => { setNotes({ ...notes, [`sku:${l.n}`]: v }); setError(null) }} />
+                </li>
               ))}
             </ul>
           </div>
@@ -132,7 +177,7 @@ export function Request({ s, result, dispatch }) {
 
         {error && <p className="mt-4 font-semibold text-bad" role="alert">{error}</p>}
         <div className="mt-5 flex flex-wrap gap-2">
-          <Button onClick={send}>שלח למחלקת הבטיחות</Button>
+          <Button onClick={send}>שליחה למחלקת הבטיחות</Button>
           <Button kind="quiet" onClick={() => dispatch({ type: 'goto', step: 3 })}>חזרה לבדיקת המכסה</Button>
         </div>
         <p className="mt-3 text-[13.5px] text-muted">הדרישה כולה ממתינה להחלטה. האם אפשר להגיש את השורות שעברו בנפרד היא שאלה פתוחה ללקוח.</p>
@@ -156,7 +201,7 @@ export function Request({ s, result, dispatch }) {
   )
 }
 
-function Task({ title, tag, status, decidedReason, children, canApprove = true, blockedWhy, needReasonToApprove, onDecide }) {
+function Task({ title, tag, status, decidedReason, children, canApprove = true, blockedWhy, needReasonToApprove, onDecide, previous, note }) {
   const [reason, setReason] = useState('')
   const [error, setError] = useState(null)
   const decide = (decision) => {
@@ -169,6 +214,12 @@ function Task({ title, tag, status, decidedReason, children, canApprove = true, 
         {tag}<h2 className="text-[17px] font-bold">{title}</h2>
         {status !== 'pending' && <Pill tone={VERDICT[status][0]}>{VERDICT[status][1]}</Pill>}
       </div>
+      {previous && (
+        <p className="mt-3 rounded-card bg-sunken p-3 text-[14px]">
+          <strong>פנייה חוזרת.</strong> הפנייה הקודמת {PREVIOUS[previous.status]}{previous.reason ? `, בנימוק: ${previous.reason}` : ''}.
+          {note ? ` מה הושלם: ${note}` : ''}
+        </p>
+      )}
       {children && <div className="mt-3">{children}</div>}
       {status === 'pending' ? (
         <div className="mt-4 border-t border-line pt-4">
@@ -178,9 +229,9 @@ function Task({ title, tag, status, decidedReason, children, canApprove = true, 
           {blockedWhy && <p className="mt-2 font-semibold text-bad">{blockedWhy}</p>}
           {error && <p className="mt-2 font-semibold text-bad" role="alert">{error}</p>}
           <div className="mt-3 flex flex-wrap gap-2">
-            <Button disabled={!canApprove} onClick={() => decide('approved')}>אשר</Button>
-            <Button kind="secondary" onClick={() => decide('returned')}>החזר להשלמה</Button>
-            <Button kind="danger" onClick={() => decide('rejected')}>דחה</Button>
+            <Button disabled={!canApprove} onClick={() => decide('approved')}>אישור</Button>
+            <Button kind="secondary" onClick={() => decide('returned')}>החזרה להשלמה</Button>
+            <Button kind="danger" onClick={() => decide('rejected')}>דחייה</Button>
           </div>
         </div>
       ) : decidedReason ? <p className="mt-3 text-muted">נימוק: {decidedReason}</p> : null}
@@ -200,6 +251,7 @@ function MaterialTask({ s, id, request, dispatch }) {
     : 'יש להזין מכסה חיובית בק״ג.'
   return (
     <Task title={`חומר חדש לקטלוג: ${m.name}`} tag={<Pill tone="warn">סיווג</Pill>} status={request.status} decidedReason={request.reason}
+      previous={request.previous} note={request.note}
       canApprove={valid.ok} blockedWhy={request.status === 'pending' ? blockedWhy : null}
       onDecide={(decision, reason) => dispatch({ type: 'safety_decision', kind: 'material', key: id, decision, reason, quotaKg: quota })}>
       <div className="grid gap-4 md:grid-cols-2">
@@ -220,7 +272,7 @@ function MaterialTask({ s, id, request, dispatch }) {
               <Field label="מכסה למעבדה, ק״ג" hint={`בדרישה: ${fmt(orderedKg)} ק״ג`}>
                 <input className={`${inputCls} num`} type="number" min="0" step="0.5" value={quotaText} onChange={(e) => setQuotaText(e.target.value)} />
               </Field>
-              {valid.ok && quota < orderedKg && <p className="mt-1 text-[13.5px] text-warn">המכסה נמוכה מהכמות שבדרישה. החוקרת תצטרך להקטין את הכמות או להסיר את השורה.</p>}
+              {valid.ok && quota < orderedKg && <p className="mt-1 text-[13.5px] text-warn">המכסה נמוכה מהכמות שבדרישה. מגיש הדרישה יצטרך להקטין את הכמות או להסיר את השורה.</p>}
             </div>
           ) : request.status === 'approved' ? <p className="num mt-3 font-semibold">מכסה שנקבעה למעבדה: {fmt(request.quotaKg)} ק״ג</p> : null}
         </div>
@@ -258,7 +310,7 @@ export function SafetyDesk({ s, result, dispatch }) {
       {Object.entries(req.sku).map(([n, r]) => {
         const line = seed.quote.lines.find((l) => l.n === Number(n))
         return (
-          <Task key={n} title={`מק״ט לאריזה חדשה: ${allMaterials[r.materialId].name}, ${fmt(line.pack.size)} ליטר`} tag={<Pill tone="info">מק״ט</Pill>} status={r.status} decidedReason={r.reason}
+          <Task key={n} title={`מק״ט לאריזה חדשה: ${allMaterials[r.materialId].name}, ${fmt(line.pack.size)} ליטר`} tag={<Pill tone="info">מק״ט</Pill>} status={r.status} decidedReason={r.reason} previous={r.previous} note={r.note}
             onDecide={(decision, reason) => dispatch({ type: 'safety_decision', kind: 'sku', key: n, decision, reason })}>
             <p>החומר כבר מסווג בקטלוג, והמעבדה מוסמכת לו. האריזה החדשה נבדקה מול כל רמות הבקרה. נדרש רק מק״ט ב-Oracle.</p>
             <p className="mt-1 text-[14px] text-muted">הבקשה הגיעה מוכנה, עם החומר, גודל האריזה וההמרה לק״ג. במקום מייל והמתנה.</p>
@@ -267,7 +319,7 @@ export function SafetyDesk({ s, result, dispatch }) {
       })}
 
       {Object.entries(s.pendingInventory).map(([id, p]) => (
-        <Task key={id} title={`אימות עדכון מלאי: ${allMaterials[id].name}`} tag={<Pill tone="warn">מלאי</Pill>} status="pending" needReasonToApprove
+        <Task key={id} title={`אימות עדכון מלאי: ${allMaterials[id].name}`} tag={<Pill tone="warn">מלאי</Pill>} status="pending" needReasonToApprove previous={p.previous}
           onDecide={(decision, reason) => dispatch({ type: 'safety_decision', kind: 'inventory', key: id, decision, reason })}>
           <p className="num">מלאי לפני העדכון {fmt(p.recordedKg)} ק״ג, מלאי מוצהר {fmt(p.actualKg)} ק״ג. {policy.eventTypes[p.eventType]}. {p.reason}</p>
           <p className="mt-1 text-[14px] text-muted">
@@ -284,8 +336,15 @@ export function SafetyDesk({ s, result, dispatch }) {
         </Task>
       ))}
 
+      {req.pastExceptions.map((x, i) => (
+        <Task key={i} title={`הגדלת מכסת ${seed.poisonGroups[x.groupId].name} במעבדה`} tag={<Pill tone="warn">חריגה</Pill>} status={x.status} decidedReason={x.decisionReason}>
+          <p className="num">מ-{fmt(x.fromKg)} ל-{fmt(x.toKg)} ק״ג, עד {fmtDate(x.until)}.</p>
+        </Task>
+      ))}
+
       {e && (
         <Task title={`הגדלת מכסת ${seed.poisonGroups[e.groupId].name} במעבדה`} tag={<Pill tone="warn">חריגה</Pill>} status={e.status} decidedReason={e.decisionReason}
+          previous={e.previous}
           needReasonToApprove canApprove={can.allowed}
           blockedWhy={e.status !== 'pending' ? null
             : !can.withinPermit ? 'אי אפשר לאשר: הדרישה חורגת מהיתר הקמפוס.'
@@ -310,7 +369,7 @@ export function SafetyDesk({ s, result, dispatch }) {
 
       {open === 0 && (
         <Card className="flex flex-wrap items-center justify-between gap-3">
-          <p>כל הפניות טופלו. ההחלטות נרשמו ביומן הביקורת, והדרישה חזרה למבקשת.</p>
+          <p>כל הפניות טופלו. ההחלטות נרשמו ביומן הביקורת, והדרישה חזרה למגיש הדרישה.</p>
           <Button onClick={() => { dispatch({ type: 'role', role: 'researcher' }); dispatch({ type: 'goto', step: result.status === 'ready' ? 6 : 3 }) }}>חזרה לתצוגת החוקרת</Button>
         </Card>
       )}
@@ -320,23 +379,35 @@ export function SafetyDesk({ s, result, dispatch }) {
 
 /** Screen 5, researcher: what is waiting, and with whom. */
 export function Waiting({ s, result, dispatch }) {
+  if (s.erp?.ok) return <Submitted s={s} dispatch={dispatch} />
   const items = safetyItems(s)
-  const open = items.filter((i) => i.status === 'pending').length
-  const refused = items.filter((i) => i.status === 'rejected' || i.status === 'returned').length
   const ready = result.status === 'ready'
-  const heading = !items.length ? 'לא נשלחה פנייה למחלקת הבטיחות'
-    : open ? 'הדרישה ממתינה למחלקת הבטיחות'
-    : refused ? 'מחלקת הבטיחות השיבה, ויש פריטים שלא אושרו'
-    : 'מחלקת הבטיחות אישרה את כל הפניות'
+  const open = items.filter((i) => i.status === 'pending').length
+  const approved = items.filter((i) => i.status === 'approved').length
+  const out = sendable(s, result)
+  let heading = 'לא נשלחה פנייה למחלקת הבטיחות'
+  let note = null
+  if (open && !ready) heading = 'הדרישה ממתינה למחלקת הבטיחות'
+  else if (ready && open) {
+    heading = 'הדרישה מוכנה לשליחה'
+    note = 'אימות מלאי שעדיין פתוח אצל מחלקת הבטיחות אינו מעכב את הדרישה.'
+  } else if (ready && items.length) {
+    heading = approved ? 'הפניות טופלו, והדרישה מוכנה לשליחה' : 'אין פניות פתוחות, והדרישה מוכנה לשליחה'
+  } else if (items.length) {
+    heading = 'מחלקת הבטיחות השיבה, ויש שורות שעדיין לא פתורות'
+    note = out.hasNew
+      ? 'אפשר להשלים ולשלוח פנייה מתוקנת, להקטין כמות או להסיר שורה. הפירוט במסך בדיקת המכסה.'
+      : 'כדי להמשיך יש להקטין כמות או להסיר שורה במסך בדיקת המכסה.'
+  }
   return (
     <Card>
       <h1 className="text-[22px] font-bold">{heading}</h1>
-      {!open && refused > 0 && <p className="mt-1 text-muted">כדי להמשיך יש לטפל בשורות האלה במסך בדיקת המכסה: להקטין כמות, להסיר שורה, או לשלוח פנייה מתוקנת.</p>}
+      {note && <p className="mt-1 text-muted">{note}</p>}
       {items.length > 0 && <StatusList items={items} />}
       <div className="mt-5 flex flex-wrap items-center gap-3">
-        {open > 0 && <Button onClick={() => dispatch({ type: 'role', role: 'safety' })}>לצורך ההדגמה: עבור לתצוגת אחראי הרעלים</Button>}
-        {open === 0 && ready && <Button onClick={() => dispatch({ type: 'goto', step: 6 })}>המשך לשליחה</Button>}
-        {open === 0 && !ready && <Button onClick={() => dispatch({ type: 'goto', step: 3 })}>חזרה לבדיקת המכסה</Button>}
+        {open > 0 && <Button onClick={() => dispatch({ type: 'role', role: 'safety' })}>לצורך ההדגמה: מעבר לתצוגת אחראי הרעלים</Button>}
+        {ready && <Button kind={open ? 'secondary' : 'primary'} onClick={() => dispatch({ type: 'goto', step: 6 })}>המשך לשליחה</Button>}
+        {!ready && !open && <Button onClick={() => dispatch({ type: 'goto', step: 3 })}>חזרה לבדיקת המכסה</Button>}
       </div>
     </Card>
   )

@@ -1,6 +1,6 @@
 import { finalCheck, RULES_VERSION } from '../engine/rules.js'
 import { allMaterials, count, engineState, erp, freshData, REQUISITION_ID, safetyItems } from '../state.js'
-import { Button, Card, Origin, Pill } from '../ui.jsx'
+import { Button, Card, Origin } from '../ui.jsx'
 
 const COMPARE = [
   ['הזנת הדרישה', 'כל שורה מוזנת ביד, אחת אחרי השנייה', 'קובץ אחד, והשורות מחולצות לבדיקה'],
@@ -27,10 +27,12 @@ function safetyNote(items) {
 function Timeline({ s, result }) {
   const sent = Boolean(s.erp?.ok)
   const ready = result.status === 'ready' || sent
-  const [note, settled] = safetyNote(safetyItems(s))
+  const items = safetyItems(s)
+  const approvedAny = items.some((i) => i.status === 'approved')
+  const [note, settled] = safetyNote(items)
   const steps = [
     ['בדיקות מקדימות', ready, ready ? 'כל רמות הבקרה והתנאים הנוספים תקינים' : 'יש שורות שעדיין לא עומדות בבקרה'],
-    ['החלטות מחלקת הבטיחות', settled && ready, note],
+    ['החלטות מחלקת הבטיחות', settled && ready && (approvedAny || !items.length), note],
     ['בדיקה חוזרת וקליטה ב-Oracle Fusion', sent, sent ? `מספר דרישה ${s.erp.erpNumber}` : 'טרם נשלח'],
     ['סבב האישורים הארגוני ב-Oracle', false, sent ? 'ממתין. קליטה ב-Oracle אינה אישור רכש.' : 'יתחיל אחרי הקליטה'],
   ]
@@ -78,7 +80,7 @@ export function Submit({ s, result, dispatch }) {
             <h1 className="text-[22px] font-bold">שליחה ותיעוד</h1>
             <p className="text-muted">לפני ההעברה ל-Oracle כל הבדיקות רצות שוב על נתונים עדכניים, כי ייתכן שנוספו דרישות בינתיים.</p>
           </div>
-          {!sent && <Button disabled={!ready} onClick={send}>בדוק שוב ושלח ל-Oracle</Button>}
+          {!sent && <Button disabled={!ready} onClick={send}>בדיקה חוזרת ושליחה ל-Oracle</Button>}
         </div>
 
         {!ready && !sent && s.erp?.error !== 'changed' && (
@@ -107,7 +109,7 @@ export function Submit({ s, result, dispatch }) {
       <Card>
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-[17px] font-bold">יומן ביקורת</h2>
-          <span className="text-[13.5px] text-muted">כל הרשומות נבדקו לפי {RULES_VERSION}. רשומות אינן נמחקות ואינן נערכות.</span>
+          <span className="text-[13.5px] text-muted">כולל פעולות משתמשים ותוצאות של מנוע הכללים, לפי {RULES_VERSION}. רשומות אינן נמחקות ואינן נערכות.</span>
         </div>
         <div className="mt-3 overflow-x-auto">
           <table className="w-full min-w-[900px] border-collapse text-[14px]">
@@ -159,7 +161,7 @@ export function Submit({ s, result, dispatch }) {
         </table>
         </div>
         <p className="mt-3 text-[13.5px] text-muted">ההשוואה מבוססת על תיאור התהליך הקיים. חיסכון בזמן יימדד בפיילוט, לא מוצג כאן כנתון.</p>
-        <div className="mt-2"><Pill tone="mute">הבקרה עצמה לא השתנתה: אותן ארבע רמות מגבלה, אותם תנאים, ואותה סמכות לבטיחות</Pill></div>
+        <p className="mt-2 rounded-card bg-sunken p-3 text-[14px] font-semibold text-muted">הבקרה עצמה לא השתנתה: אותן ארבע רמות מגבלה, אותם תנאים, ואותה סמכות לבטיחות.</p>
       </Card>
     </div>
   )

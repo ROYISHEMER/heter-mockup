@@ -73,7 +73,7 @@ export function Upload({ s, result, dispatch }) {
     <div className="grid gap-5 lg:grid-cols-[1.5fr_1fr]">
       <Card>
         <h1 className="text-[22px] font-bold">דרישת רכש חדשה</h1>
-        <p className="mt-1 text-muted">מעלים את הצעת המחיר של הספק, והמערכת מכינה ממנה טיוטת דרישה לבדיקה שלך.</p>
+        <p className="mt-1 text-muted">מעלים את הצעת המחיר של הספק, והמערכת מכינה ממנה טיוטת דרישה לבדיקה.</p>
 
         <div
           onDragOver={(e) => { e.preventDefault(); setOver(true) }}
@@ -87,8 +87,8 @@ export function Upload({ s, result, dispatch }) {
               <input ref={input} type="file" accept=".pdf,.xlsx,.xls" className="sr-only" aria-label="בחירת קובץ הצעת מחיר"
                 onChange={(e) => { take(e.target.files[0]); e.target.value = '' }} />
               <div className="mt-4 flex flex-wrap justify-center gap-2">
-                <Button onClick={() => input.current.click()}>בחר קובץ</Button>
-                <Button kind="secondary" onClick={() => { setError(null); dispatch({ type: 'upload_stage', stage: 0 }) }}>טען את הצעת המחיר לדוגמה</Button>
+                <Button onClick={() => input.current.click()}>בחירת קובץ</Button>
+                <Button kind="secondary" onClick={() => { setError(null); dispatch({ type: 'upload_stage', stage: 0 }) }}>טעינת הצעת המחיר לדוגמה</Button>
               </div>
               {error && <p className="mt-3 font-semibold text-bad" role="alert">{error}</p>}
             </>
@@ -136,7 +136,7 @@ const MATCH = {
   not_hazardous: ['mute', 'לא חומר מסוכן'],
 }
 
-const packText = (l) => `${l.qty} × ${fmt(l.pack.size)} ${{ L: 'ל׳', kg: 'ק״ג', box: 'קופסה' }[l.pack.unit]}`
+const packText = (l, qty = l.qty) => `${qty} × ${fmt(l.pack.size)} ${{ L: 'ל׳', kg: 'ק״ג', box: 'קופסה' }[l.pack.unit]}`
 
 /** Screen 2: the source document next to what was extracted from it. */
 export function Verify({ s, result, dispatch }) {
@@ -149,6 +149,9 @@ export function Verify({ s, result, dispatch }) {
   const needsConfirm = q.lines.filter((l) => l.match.type === 'needs_confirmation' && !s.confirmed[l.n] && !removed(l.n))
   const confirmedNow = line.match.type === 'needs_confirmation' && s.confirmed[line.n]
   const materialDecision = s.requests.material[line.match.proposedId]?.status
+  const qtyNow = (n) => s.lines.find((l) => l.n === n)?.qty
+  const classified = (l) => Boolean(l.match.proposedId && s.approvedMaterials[l.match.proposedId])
+  const skuRequest = s.requests.sku[line.n]?.status
   const total = q.lines.reduce((sum, l) => sum + l.qty * l.unitPriceIls, 0)
 
   return (
@@ -197,7 +200,8 @@ export function Verify({ s, result, dispatch }) {
             {q.lines.map((l) => {
               const m = allMaterials[l.match.materialId ?? l.match.proposedId]
               const [tone, text] = MATCH[l.match.type]
-              const verified = l.match.type === 'exact' || l.match.type === 'not_hazardous' || s.confirmed[l.n]
+              const verified = l.match.type === 'exact' || l.match.type === 'not_hazardous' || s.confirmed[l.n] || classified(l)
+              const qty = qtyNow(l.n) ?? l.qty
               return (
                 <li key={l.n}>
                   <button type="button" onClick={() => setSel(l.n)}
@@ -205,12 +209,17 @@ export function Verify({ s, result, dispatch }) {
                     <span className="num w-5 text-muted">{l.n}</span>
                     <span className={`min-w-0 flex-1 ${removed(l.n) ? 'line-through opacity-60' : ''}`}>
                       <span className="block font-semibold">{m?.name ?? 'כפפות ניטריל, קופסה של 100'}</span>
-                      <span className="num block text-[13.5px] text-muted">{packText(l)}{m ? `, בקטלוג: CAS ${m.cas}` : ''}</span>
+                      <span className="num block text-[13.5px] text-muted">
+                        {packText(l, qty)}{qty !== l.qty ? ` (בהצעה: ${l.qty})` : ''}
+                        {m ? (l.match.proposedId && !classified(l) ? `, CAS בהצעה: ${m.cas}` : `, בקטלוג: CAS ${m.cas}`) : ''}
+                      </span>
                     </span>
                     {removed(l.n)
                       ? <Pill tone="mute">הוסרה מהדרישה</Pill>
+                      : classified(l) ? <Pill tone="ok">סווג בבטיחות</Pill>
                       : <Pill tone={s.confirmed[l.n] ? 'ok' : tone}>{s.confirmed[l.n] ? 'אומת' : text}</Pill>}
                     {!verified && !removed(l.n) && <Origin kind="ai" />}
+                    {s.confirmed[l.n] && !removed(l.n) && <Origin kind="user" who={seed.users.researcher.name} />}
                   </button>
                 </li>
               )
@@ -224,6 +233,7 @@ export function Verify({ s, result, dispatch }) {
           <h2 className="text-[17px] font-bold">שורה {line.n}: {mat?.name ?? 'כפפות ניטריל'}</h2>
           {removed(line.n) ? <Pill tone="mute">הוסרה מהדרישה</Pill>
             : confirmedNow ? <Pill tone="ok">אומת</Pill>
+            : classified(line) ? <Pill tone="ok">סווג בבטיחות</Pill>
             : <Pill tone={MATCH[line.match.type][0]}>{MATCH[line.match.type][1]}</Pill>}
         </div>
         <p className="mt-1 text-muted">על מה מבוססת ההתאמה: {line.match.by}.</p>
@@ -236,18 +246,24 @@ export function Verify({ s, result, dispatch }) {
         {line.match.type === 'exact' && evalLine?.sku?.status === 'request_needed' && (
           <div className="mt-3 rounded-card bg-primary-soft p-4">
             <p className="font-semibold">החומר מוכר, אבל לאריזה של {fmt(line.pack.size)} ליטר אין מק״ט ב-Oracle.</p>
-            <p className="mt-1">בדיקת המכסה לא מחכה למק״ט, כי היא רצה על החומר עצמו ועל הכמות בק״ג. בקשת מק״ט מוכנה תישלח יחד עם הדרישה, במקום מייל למחלקת הבטיחות.</p>
+            <p className="mt-1">
+              בדיקת המכסה לא מחכה למק״ט, כי היא רצה על החומר עצמו ועל הכמות בק״ג.{' '}
+              {skuRequest === 'pending' ? 'בקשת המק״ט נשלחה וממתינה להחלטת מחלקת הבטיחות.'
+                : skuRequest === 'rejected' ? 'בקשת המק״ט נדחתה על ידי מחלקת הבטיחות.'
+                : skuRequest === 'returned' ? 'בקשת המק״ט הוחזרה להשלמה על ידי מחלקת הבטיחות.'
+                : 'בקשת מק״ט מוכנה תישלח יחד עם הפנייה למחלקת הבטיחות, במקום מייל.'}
+            </p>
           </div>
         )}
 
         {line.match.type === 'needs_confirmation' && (
           <div className="mt-3 rounded-card bg-warn-soft p-4">
-            <p className="font-semibold text-warn">{s.confirmed[line.n] ? 'אומת על ידך: תמיסה 37%' : 'ה-AI לא בטוח, ולכן מבקש אימות'}</p>
-            <p className="mt-1">{s.confirmed[line.n] ? 'ההתאמה הוצעה לפי שם בלבד, כי "פורמלין" משמש גם לתמיסה מדוללת 10%. האימות שלך נרשם ביומן הביקורת.' : line.match.doubt}</p>
+            <p className="font-semibold text-warn">{s.confirmed[line.n] ? 'אומת: תמיסה 37%' : 'ה-AI לא בטוח, ולכן מבקש אימות'}</p>
+            <p className="mt-1">{s.confirmed[line.n] ? 'ההתאמה הוצעה לפי שם בלבד, כי "פורמלין" משמש גם לתמיסה מדוללת 10%. האימות נרשם ביומן הביקורת.' : line.match.doubt}</p>
             <p className="mt-1 text-[14px] text-muted">הריכוז משפיע על החישוב: בתמיסה 37% רק 37% מהמשקל נספר בקבוצת הרעל.</p>
             {!s.confirmed[line.n] && !removed(line.n) && (
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button onClick={() => dispatch({ type: 'confirm_match', n: line.n, materialId: line.match.materialId })}>מאשרת, זו תמיסה 37%</Button>
+                <Button onClick={() => dispatch({ type: 'confirm_match', n: line.n, materialId: line.match.materialId })}>אישור: זו תמיסה 37%</Button>
                 <Button kind="secondary" disabled title="לא ממומש בהדגמה">זה חומר אחר</Button>
               </div>
             )}
