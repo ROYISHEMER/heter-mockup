@@ -1,4 +1,4 @@
-// Sample data for the LabGuard AI mockup. Everything here is fictional.
+// Sample data for the Heter mockup. Everything here is fictional.
 // All quantities are in kg unless a field name says otherwise.
 
 export const DEMO_DATE = '2026-12-02'
@@ -13,7 +13,7 @@ export const campus = {
 export const users = {
   researcher: {
     id: 'u-noa', name: 'ד״ר נועה ברק', role: 'חוקרת, מעבדה 214',
-    // Permissions she already holds today in the ERP. LabGuard adds none.
+    // Permissions she already holds today in the ERP. Heter adds none.
     permissions: ['requisition.create', 'inventory.update'],
   },
   safety: {

@@ -1,4 +1,4 @@
-# LabGuard AI · Mockup
+# Heter · Mockup
 
 Mockup אינטראקטיבי למשימת בית: רכש חומרים מסוכנים במוסד אקדמי, מעל Oracle Fusion.
 

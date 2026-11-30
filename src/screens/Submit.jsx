@@ -125,7 +125,7 @@ export function Submit({ s, result, dispatch }) {
             <tr className="text-[13.5px] text-muted">
               <th className="pb-1.5 text-start font-medium">שלב</th>
               <th className="pb-1.5 text-start font-medium">היום, ב-Oracle Fusion</th>
-              <th className="pb-1.5 text-start font-medium">עם LabGuard</th>
+              <th className="pb-1.5 text-start font-medium">עם Heter</th>
             </tr>
           </thead>
           <tbody>

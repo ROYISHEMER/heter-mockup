@@ -91,7 +91,7 @@ export function reducer(s, a) {
     case 'uploaded':
       return {
         ...s, uploaded: true, step: 2,
-        audit: log(s, 'LabGuard (AI)', {
+        audit: log(s, 'Heter (AI)', {
           action: 'חילוץ שורות מהצעת מחיר',
           after: `${seed.quote.lines.length} שורות`,
           source: seed.quote.fileName,
@@ -156,14 +156,14 @@ export function reducer(s, a) {
     case 'send_to_safety': {
       let next = { ...s, requests: a.requests, step: 5 }
       for (const id of Object.keys(a.requests.material)) {
-        next = { ...next, audit: log(next, 'LabGuard (AI)', {
+        next = { ...next, audit: log(next, 'Heter (AI)', {
           action: `טיוטת חומר חדש: ${nameOf(id)}`,
           after: 'נשלח לבדיקת הבטיחות',
           source: allMaterials[id].source, result: 'טיוטה בלבד, הסיווג ייקבע בבטיחות',
         }) }
       }
       for (const n of Object.keys(a.requests.sku)) {
-        next = { ...next, audit: log(next, 'LabGuard', {
+        next = { ...next, audit: log(next, 'Heter', {
           action: `בקשת מק״ט לאריזה חדשה, שורה ${n}`,
           after: 'נשלח לאישור', source: 'קטלוג החומרים', result: 'החומר מסווג, חסר מק״ט לאריזה',
         }) }
@@ -239,7 +239,7 @@ export function reducer(s, a) {
     case 'final_check':
       return {
         ...s, erp: a.erp, refreshed: s.refreshed || a.erp.error === 'changed',
-        audit: log(s, 'LabGuard', {
+        audit: log(s, 'Heter', {
           action: 'בדיקה חוזרת לפני העברה ל-Oracle',
           source: 'נתונים עדכניים מ-Oracle Fusion (מדומה)', result: a.result,
           after: a.erp?.erpNumber ? `${a.erp.erpNumber} (מדומה)` : undefined,

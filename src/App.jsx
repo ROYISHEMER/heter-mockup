@@ -45,7 +45,7 @@ export default function App() {
       <header style={{ background: 'var(--header-bg)', color: 'var(--header-ink)' }} className="border-b border-line">
         <div className="mx-auto flex max-w-[1180px] flex-wrap items-center justify-between gap-3 px-5 py-3">
           <div className="flex items-baseline gap-3">
-            <span className="text-[19px] font-bold whitespace-nowrap" style={{ color: 'var(--header-accent)' }}>LabGuard AI</span>
+            <span className="text-[19px] font-bold whitespace-nowrap" style={{ color: 'var(--header-accent)' }}>Heter</span>
             <span className="text-[13.5px] opacity-80">רכש חומרים מסוכנים, {seed.campus.name}</span>
           </div>
           <div className="flex flex-wrap items-center gap-3">
