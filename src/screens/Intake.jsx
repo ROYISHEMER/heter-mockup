@@ -30,9 +30,10 @@ const ACCEPTED = /\.(pdf|xlsx|xls)$/i
 const sizeText = (bytes) => (bytes > 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`)
 
 /** Screen 1: pick the lab and hand over the supplier quote. */
-export function Upload({ result, dispatch }) {
-  const [stage, setStage] = useState(-1)
-  const [file, setFile] = useState(null)
+export function Upload({ s, result, dispatch }) {
+  // The processing stage lives in the app state, so it survives a role switch
+  // and is cleared by a reset.
+  const { stage, file } = s.upload
   const [error, setError] = useState(null)
   const [over, setOver] = useState(false)
   const input = useRef(null)
@@ -40,11 +41,11 @@ export function Upload({ result, dispatch }) {
   useEffect(() => {
     if (stage < 0) return undefined
     const t = setTimeout(() => {
-      if (stage >= STAGES.length - 1) dispatch({ type: 'uploaded', fileName: file?.name ?? seed.quote.fileName })
-      else setStage(stage + 1)
+      if (stage >= STAGES.length - 1) dispatch({ type: 'uploaded' })
+      else dispatch({ type: 'upload_stage', stage: stage + 1 })
     }, 750)
     return () => clearTimeout(t)
-  }, [stage, dispatch, file])
+  }, [stage, dispatch])
 
   const take = (f) => {
     if (!f) return
@@ -53,8 +54,19 @@ export function Upload({ result, dispatch }) {
       return
     }
     setError(null)
-    setFile({ name: f.name, size: f.size })
-    setStage(0)
+    dispatch({ type: 'upload_stage', stage: 0, file: { name: f.name, size: f.size } })
+  }
+
+  if (s.uploaded) {
+    return (
+      <Card>
+        <h1 className="text-[22px] font-bold">הצעת המחיר כבר נטענה</h1>
+        <p className="mt-1 text-muted">
+          <span className="num">{file?.name ?? seed.quote.fileName}</span> נטען לדרישה הזו. כדי להתחיל דרישה חדשה יש לאפס את ההדגמה מתוך "בקרת הדגמה".
+        </p>
+        <Button className="mt-4" onClick={() => dispatch({ type: 'goto', step: 2 })}>חזרה לאימות השורות</Button>
+      </Card>
+    )
   }
 
   return (
@@ -73,10 +85,10 @@ export function Upload({ result, dispatch }) {
             <>
               <p className="text-[17px] font-semibold">גררו לכאן הצעת מחיר, PDF או Excel</p>
               <input ref={input} type="file" accept=".pdf,.xlsx,.xls" className="sr-only" aria-label="בחירת קובץ הצעת מחיר"
-                onChange={(e) => take(e.target.files[0])} />
+                onChange={(e) => { take(e.target.files[0]); e.target.value = '' }} />
               <div className="mt-4 flex flex-wrap justify-center gap-2">
                 <Button onClick={() => input.current.click()}>בחר קובץ</Button>
-                <Button kind="secondary" onClick={() => setStage(0)}>טען את הצעת המחיר לדוגמה</Button>
+                <Button kind="secondary" onClick={() => { setError(null); dispatch({ type: 'upload_stage', stage: 0 }) }}>טען את הצעת המחיר לדוגמה</Button>
               </div>
               {error && <p className="mt-3 font-semibold text-bad" role="alert">{error}</p>}
             </>
@@ -133,7 +145,10 @@ export function Verify({ s, result, dispatch }) {
   const line = q.lines.find((l) => l.n === sel)
   const mat = allMaterials[line.match.materialId ?? line.match.proposedId]
   const evalLine = result.lines.find((l) => l.n === sel)
-  const needsConfirm = q.lines.filter((l) => l.match.type === 'needs_confirmation' && !s.confirmed[l.n])
+  const removed = (n) => !s.lines.some((l) => l.n === n)
+  const needsConfirm = q.lines.filter((l) => l.match.type === 'needs_confirmation' && !s.confirmed[l.n] && !removed(l.n))
+  const confirmedNow = line.match.type === 'needs_confirmation' && s.confirmed[line.n]
+  const materialDecision = s.requests.material[line.match.proposedId]?.status
   const total = q.lines.reduce((sum, l) => sum + l.qty * l.unitPriceIls, 0)
 
   return (
@@ -188,12 +203,14 @@ export function Verify({ s, result, dispatch }) {
                   <button type="button" onClick={() => setSel(l.n)}
                     className={`flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-2 py-2.5 text-start ${l.n === sel ? 'bg-primary-soft' : 'hover:bg-sunken'}`}>
                     <span className="num w-5 text-muted">{l.n}</span>
-                    <span className="min-w-0 flex-1">
+                    <span className={`min-w-0 flex-1 ${removed(l.n) ? 'line-through opacity-60' : ''}`}>
                       <span className="block font-semibold">{m?.name ?? 'כפפות ניטריל, קופסה של 100'}</span>
-                      <span className="num block text-[13.5px] text-muted">{packText(l)}{m ? `, CAS ${m.cas}` : ''}</span>
+                      <span className="num block text-[13.5px] text-muted">{packText(l)}{m ? `, בקטלוג: CAS ${m.cas}` : ''}</span>
                     </span>
-                    <Pill tone={s.confirmed[l.n] ? 'ok' : tone}>{s.confirmed[l.n] ? 'אומת' : text}</Pill>
-                    {!verified && <Origin kind="ai" />}
+                    {removed(l.n)
+                      ? <Pill tone="mute">הוסרה מהדרישה</Pill>
+                      : <Pill tone={s.confirmed[l.n] ? 'ok' : tone}>{s.confirmed[l.n] ? 'אומת' : text}</Pill>}
+                    {!verified && !removed(l.n) && <Origin kind="ai" />}
                   </button>
                 </li>
               )
@@ -205,15 +222,18 @@ export function Verify({ s, result, dispatch }) {
       <Card>
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="text-[17px] font-bold">שורה {line.n}: {mat?.name ?? 'כפפות ניטריל'}</h2>
-          <Pill tone={MATCH[line.match.type][0]}>{MATCH[line.match.type][1]}</Pill>
+          {removed(line.n) ? <Pill tone="mute">הוסרה מהדרישה</Pill>
+            : confirmedNow ? <Pill tone="ok">אומת</Pill>
+            : <Pill tone={MATCH[line.match.type][0]}>{MATCH[line.match.type][1]}</Pill>}
         </div>
         <p className="mt-1 text-muted">על מה מבוססת ההתאמה: {line.match.by}.</p>
+        {removed(line.n) && <p className="mt-3 rounded-card bg-sunken p-3.5">השורה הוסרה מהדרישה במסך בדיקת המכסה, ולא תישלח ל-Oracle.</p>}
 
-        {line.match.type === 'exact' && evalLine.sku?.status === 'exists' && (
+        {line.match.type === 'exact' && evalLine?.sku?.status === 'exists' && (
           <p className="mt-3">התאמה ישירה לפי מספר CAS היא חיפוש רגיל בקטלוג, לא מודל שפה. מק״ט ב-Oracle: <span className="num font-semibold">{evalLine.sku.code}</span>.</p>
         )}
 
-        {line.match.type === 'exact' && evalLine.sku?.status === 'request_needed' && (
+        {line.match.type === 'exact' && evalLine?.sku?.status === 'request_needed' && (
           <div className="mt-3 rounded-card bg-primary-soft p-4">
             <p className="font-semibold">החומר מוכר, אבל לאריזה של {fmt(line.pack.size)} ליטר אין מק״ט ב-Oracle.</p>
             <p className="mt-1">בדיקת המכסה לא מחכה למק״ט, כי היא רצה על החומר עצמו ועל הכמות בק״ג. בקשת מק״ט מוכנה תישלח יחד עם הדרישה, במקום מייל למחלקת הבטיחות.</p>
@@ -222,10 +242,10 @@ export function Verify({ s, result, dispatch }) {
 
         {line.match.type === 'needs_confirmation' && (
           <div className="mt-3 rounded-card bg-warn-soft p-4">
-            <p className="font-semibold text-warn">{s.confirmed[line.n] ? 'אומת על ידך' : 'ה-AI לא בטוח, ולכן מבקש אימות'}</p>
-            <p className="mt-1">{line.match.doubt}</p>
+            <p className="font-semibold text-warn">{s.confirmed[line.n] ? 'אומת על ידך: תמיסה 37%' : 'ה-AI לא בטוח, ולכן מבקש אימות'}</p>
+            <p className="mt-1">{s.confirmed[line.n] ? 'ההתאמה הוצעה לפי שם בלבד, כי "פורמלין" משמש גם לתמיסה מדוללת 10%. האימות שלך נרשם ביומן הביקורת.' : line.match.doubt}</p>
             <p className="mt-1 text-[14px] text-muted">הריכוז משפיע על החישוב: בתמיסה 37% רק 37% מהמשקל נספר בקבוצת הרעל.</p>
-            {!s.confirmed[line.n] && (
+            {!s.confirmed[line.n] && !removed(line.n) && (
               <div className="mt-3 flex flex-wrap gap-2">
                 <Button onClick={() => dispatch({ type: 'confirm_match', n: line.n, materialId: line.match.materialId })}>מאשרת, זו תמיסה 37%</Button>
                 <Button kind="secondary" disabled title="לא ממומש בהדגמה">זה חומר אחר</Button>
@@ -247,7 +267,12 @@ export function Verify({ s, result, dispatch }) {
               <dt className="text-muted">הערה</dt><dd>{mat.note}</dd>
               <dt className="text-muted">מקור</dt><dd>{mat.source}</dd>
             </dl>
-            <p className="mt-3 text-[14px] text-muted">זו טיוטה בלבד. את הסיווג ואת המכסה קובעת מחלקת הבטיחות, והשורה לא נספרת ולא נשלחת עד אז.</p>
+            <p className="mt-3 text-[14px] text-muted">
+              {materialDecision === 'approved' ? 'מחלקת הבטיחות אישרה את הסיווג וקבעה מכסה. השורה נספרת מעכשיו כמו כל חומר אחר.'
+                : materialDecision === 'rejected' ? 'מחלקת הבטיחות דחתה את הסיווג. השורה אינה נספרת ואינה נשלחת.'
+                : materialDecision === 'returned' ? 'מחלקת הבטיחות החזירה את הטיוטה להשלמה. השורה אינה נספרת ואינה נשלחת עד לסיווג.'
+                : 'זו טיוטה בלבד. את הסיווג ואת המכסה קובעת מחלקת הבטיחות, והשורה לא נספרת ולא נשלחת עד אז.'}
+            </p>
           </div>
         )}
 

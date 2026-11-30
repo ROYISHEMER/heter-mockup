@@ -2,7 +2,8 @@ import { useState } from 'react'
 
 import * as seed from '../data/seed.js'
 import { declareInventory, maxQtyThatPasses } from '../engine/rules.js'
-import { allMaterials, currentData, engineState, fmt, fmtDate } from '../state.js'
+import { bucketOf, sendable } from '../requests.js'
+import { allMaterials, count, currentData, engineState, fmt, fmtDate, safetyItems, units } from '../state.js'
 import { Button, Card, Field, inputCls, Kg, LEVEL_LABEL, Origin, Pill, Scale } from '../ui.jsx'
 
 const STATUS = {
@@ -13,16 +14,19 @@ const STATUS = {
   blocked: ['bad', 'חסום'],
   pending_material: ['warn', 'ממתין לסיווג בבטיחות'],
   missing_data: ['bad', 'חסר מידע'],
+  unconfirmed: ['warn', 'ממתין לאימות ההתאמה'],
 }
-const UNIT = { L: 'ל׳', kg: 'ק״ג', box: 'קופסה' }
+const UNIT = { L: 'ל׳', mL: 'מ״ל', kg: 'ק״ג', g: 'גרם', box: 'קופסה' }
 const ERRORS = {
   not_permitted: 'אין לך הרשאה לעדכן מלאי במעבדה הזו.',
   invalid_quantity: 'יש להזין כמות תקינה.',
   event_type_required: 'יש לבחור את סוג האירוע.',
   reason_required: 'יש לכתוב נימוק.',
+  no_change: 'הכמות זהה למלאי הרשום כעת.',
+  direction_mismatch: 'סוג האירוע אינו מתאים לכיוון השינוי. עלייה במלאי אפשרית רק כתיקון ספירה או כקבלת חומר שלא דרך רכש, וירידה אינה יכולה להירשם כקבלת חומר.',
 }
+const DECISION = { rejected: 'נדחתה', returned: 'הוחזרה להשלמה', pending: 'נשלחה וממתינה להחלטה' }
 
-const units = (n) => (n === 1 ? 'יחידה אחת' : `${n} יחידות`)
 const mine = (line) => (c) => !c.pass && (c.level === 'material_lab' || c.primaryLineN === line.n)
 
 function conversionText(l, m, quoteLine) {
@@ -36,27 +40,27 @@ function conversionText(l, m, quoteLine) {
 
 function Levels({ line }) {
   return (
-    <table className="w-full border-collapse text-[14.5px]">
-      <tbody>
-        {line.checks.map((c) => {
-          const req = c.level === 'material_lab' ? c.breakdown.thisRequestKg : c.orderKg
-          const name = c.groupId ? `${LEVEL_LABEL[c.level]}: ${seed.poisonGroups[c.groupId].name}` : LEVEL_LABEL[c.level]
-          return (
-            <tr key={c.level + (c.groupId ?? '')} className="border-t border-line">
-              <td className="py-2 pe-3">{name}</td>
-              <td className="w-[34%] py-2 pe-3">
-                <Scale thin limitKg={c.limitKg} label={`${name}: ${c.totalKg} מתוך ${c.limitKg}`}
-                  parts={[{ kg: c.totalKg - req, cls: 'seg-1' }, { kg: req, cls: c.pass ? 'seg-req' : 'seg-over' }]} />
-              </td>
-              <td className="py-2 pe-3 whitespace-nowrap"><Kg value={c.totalKg} of={c.limitKg} /></td>
-              <td className="py-2 text-end">{!c.pass && c.primaryLineN && c.primaryLineN !== line.n
-                  ? <Pill tone="warn">חריגה של {fmt(c.overKg)}, מטופלת בשורה {c.primaryLineN}</Pill>
-                  : <Pill tone={c.pass ? 'ok' : 'bad'}>{c.pass ? 'נבדק, תקין' : `חריגה של ${fmt(c.overKg)}`}</Pill>}</td>
-            </tr>
-          )
-        })}
-      </tbody>
-    </table>
+    <ul>
+      {line.checks.map((c) => {
+        const req = c.level === 'material_lab' ? c.breakdown.thisRequestKg : c.orderKg
+        const name = c.groupId ? `${LEVEL_LABEL[c.level]}: ${seed.poisonGroups[c.groupId].name}` : LEVEL_LABEL[c.level]
+        const elsewhere = !c.pass && c.primaryLineN && c.primaryLineN !== line.n
+        return (
+          <li key={c.level + (c.groupId ?? '')}
+            className="grid items-center gap-x-4 gap-y-1 border-t border-line py-2 text-[14.5px] md:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)_auto_auto]">
+            <span>{name}</span>
+            <Scale thin limitKg={c.limitKg} label={`${name}: ${c.totalKg} מתוך ${c.limitKg}`}
+              parts={[{ kg: Math.max(c.totalKg - req, 0), cls: 'seg-1' }, { kg: req, cls: c.pass ? 'seg-req' : 'seg-over' }]} />
+            <span className="whitespace-nowrap"><Kg value={c.totalKg} of={c.limitKg} /></span>
+            <span className="md:text-end">
+              {elsewhere
+                ? <Pill tone="warn">חריגה של {fmt(c.overKg)}, מטופלת בשורה {c.primaryLineN}</Pill>
+                : <Pill tone={c.pass ? 'ok' : 'bad'}>{c.pass ? 'נבדק, תקין' : `חריגה של ${fmt(c.overKg)}`}</Pill>}
+            </span>
+          </li>
+        )
+      })}
+    </ul>
   )
 }
 
@@ -66,7 +70,14 @@ function Conditions({ line, result }) {
     ['המעבדה מוסמכת לחומר', line.authorization.pass],
     ['ספירה והצהרה שנתיות', result.preconditions.filter((p) => p.id !== 'permit_valid').every((p) => p.pass)],
   ]
-  if (line.training) items.push([`${line.training.name}, בתוקף עד ${fmtDate(line.training.validUntil)}`, line.training.pass])
+  if (line.training) {
+    items.push([
+      line.training.validUntil
+        ? `${line.training.name}, הדרכה של המזמינה, בתוקף עד ${fmtDate(line.training.validUntil)}`
+        : `${line.training.name}: למזמינה אין הדרכה רשומה`,
+      line.training.pass,
+    ])
+  }
   return (
     <ul className="flex flex-wrap gap-x-5 gap-y-1.5 text-[14px]">
       {items.map(([text, pass]) => (
@@ -79,39 +90,47 @@ function Conditions({ line, result }) {
 }
 
 function InventoryForm({ s, line, check, dispatch, onClose }) {
-  const recorded = check.recordedInventoryKg
+  // The value in force now, which may already include an earlier update.
+  const current = check.breakdown.inventoryKg
   const [actual, setActual] = useState('')
   const [eventType, setEventType] = useState('consumption')
   const [reason, setReason] = useState('')
   const [error, setError] = useState(null)
   const policy = seed.declarationPolicy
+  const earlier = s.inventoryUpdateCount[line.materialId] ?? 0
 
   const submit = () => {
-    const actualKg = actual === '' ? NaN : Number(actual)
+    const actualKg = actual.trim() === '' ? NaN : Number(actual)
     const d = declareInventory(policy, {
-      permissions: seed.users.researcher.permissions, recordedKg: recorded, actualKg, reason, eventType,
-      declarationsLast30Days: line.materialId in s.inventoryOverrides ? 1 : 0,
+      permissions: seed.users.researcher.permissions, recordedKg: current, actualKg, reason, eventType,
+      declarationsLast30Days: earlier,
     })
     if (!d.ok) return setError(ERRORS[d.error])
-    dispatch({ type: 'inventory_updated', materialId: line.materialId, recordedKg: recorded, actualKg, eventType, reason, effective: d.effective })
+    dispatch({
+      type: 'inventory_updated', materialId: line.materialId, recordedKg: current, actualKg, eventType, reason,
+      effective: d.effective, verificationReason: d.verificationReason,
+    })
     return onClose()
   }
 
   return (
     <div className="mt-4 rounded-card border border-primary bg-primary-soft p-4">
       <h4 className="font-bold">עדכון מלאי בפועל</h4>
-      <p className="mt-1 text-[14px] text-muted">העדכון נעשה בהרשאת עדכון המלאי שכבר יש לך. לפי מדיניות הארגון (ערך לדוגמה), הפחתה של עד {policy.verificationAboveKg} ק״ג נכנסת לתוקף מיד, והפחתה גדולה יותר ממתינה לאימות ואינה נספרת עד אז.</p>
-      <div className="mt-3 grid gap-3 sm:grid-cols-[150px_220px_1fr]">
-        <Field label="מלאי בפועל, ק״ג" hint={`רשום היום: ${fmt(recorded)} ק״ג`}>
-          <input className={`${inputCls} num`} type="number" min="0" step="0.1" value={actual} onChange={(e) => setActual(e.target.value)} />
+      <p className="mt-1 text-[14px] text-muted">
+        העדכון נעשה בהרשאת עדכון המלאי שכבר יש לך. לפי מדיניות הארגון (ערכים לדוגמה), הפחתה של עד {policy.verificationAboveKg} ק״ג נכנסת לתוקף מיד. הפחתה גדולה יותר, או עדכון חוזר לאותו חומר, נשלחים לאימות מחלקת הבטיחות ואינם נספרים עד אז.
+        {earlier > 0 && ' לחומר הזה כבר נעשה עדכון, ולכן העדכון הבא יישלח לאימות.'}
+      </p>
+      <div className="mt-3 grid gap-3 md:grid-cols-[150px_260px_minmax(0,1fr)]">
+        <Field label="מלאי בפועל, ק״ג" hint={`רשום כעת: ${fmt(current)} ק״ג`}>
+          <input className={`${inputCls} num`} type="number" min="0" step="0.1" value={actual} onChange={(e) => { setActual(e.target.value); setError(null) }} />
         </Field>
         <Field label="סוג האירוע">
-          <select className={inputCls} value={eventType} onChange={(e) => setEventType(e.target.value)}>
+          <select className={inputCls} value={eventType} onChange={(e) => { setEventType(e.target.value); setError(null) }}>
             {Object.entries(policy.eventTypes).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
         </Field>
         <Field label="נימוק">
-          <input className={inputCls} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="למשל: נספר היום, שני בקבוקים מלאים" />
+          <input className={inputCls} value={reason} onChange={(e) => { setReason(e.target.value); setError(null) }} placeholder="למשל: נספר היום, שני בקבוקים מלאים" />
         </Field>
       </div>
       {error && <p className="mt-2 font-semibold text-bad" role="alert">{error}</p>}
@@ -130,50 +149,66 @@ function MaterialProblem({ s, line, check, allowed, dispatch }) {
   const passesAt = check.limitKg - committed - b.thisRequestKg
   const pending = s.pendingInventory[line.materialId]
   const updated = line.materialId in s.inventoryOverrides
+  const inventorySource = updated ? 'עודכן היום, מתוך הדרישה הזו'
+    : check.inventoryUpdatedAt ? `עודכן לאחרונה ב-${fmtDate(check.inventoryUpdatedAt)}`
+    : 'אין מלאי רשום לחומר'
   const rows = [
-    ['מלאי במעבדה', updated ? 'עודכן היום, מתוך הדרישה הזו' : `עודכן לאחרונה ב-${fmtDate(check.inventoryUpdatedAt)}`, b.inventoryKg, 'seg-1'],
+    ['מלאי במעבדה', inventorySource, b.inventoryKg, 'seg-1'],
     ...check.sources.map((src) => [
       src.stage === 'open_po' ? 'הזמנת רכש פתוחה שלא סופקה' : 'דרישה בסבב אישורים',
       src.id, src.kg, src.stage === 'open_po' ? 'seg-2' : 'seg-3',
     ]),
     ['ההזמנה הזו', 'הדרישה הנוכחית', b.thisRequestKg, 'seg-over'],
   ]
+  const inventoryNote = updated ? 'המלאי כבר עודכן היום מתוך הדרישה.'
+    : check.inventoryUpdatedAt ? `המלאי הרשום לא עודכן מאז ${fmtDate(check.inventoryUpdatedAt)}.`
+    : 'לחומר הזה אין עדיין מלאי רשום במעבדה.'
   return (
-    <div className="mt-4">
+    <div className="mt-1">
       <Scale limitKg={check.limitKg} label={`סה״כ ${check.totalKg} מתוך ${check.limitKg}`}
         parts={rows.map(([, , kg, cls]) => ({ kg, cls }))} />
-      <table className="mt-4 w-full max-w-2xl border-collapse">
-        <thead>
-          <tr className="text-start text-[13.5px] text-muted">
-            <th className="pb-1 text-start font-medium">מה תופס את המכסה</th>
-            <th className="pb-1 text-start font-medium">מקור הנתון</th>
-            <th className="pb-1 text-end font-medium">ק״ג</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(([label, source, kg, cls]) => (
-            <tr key={label + source} className="border-t border-line">
-              <td className="py-2"><i className={`${cls} me-2 inline-block h-2.5 w-2.5`} />{label}</td>
-              <td className="num py-2 text-muted">{source}</td>
-              <td className="num py-2 text-end font-semibold">{fmt(kg)}</td>
+      <div className="overflow-x-auto">
+        <table className="mt-4 w-full max-w-2xl border-collapse">
+          <thead>
+            <tr className="text-[13.5px] text-muted">
+              <th className="pb-1 text-start font-medium">מה תופס את המכסה</th>
+              <th className="pb-1 text-start font-medium">מקור הנתון</th>
+              <th className="pb-1 text-end font-medium">ק״ג</th>
             </tr>
-          ))}
-          <tr className="border-t-2 border-ink font-bold text-bad">
-            <td className="py-2" colSpan={2}>סה״כ מול מכסה של {fmt(check.limitKg)} ק״ג</td>
-            <td className="num py-2 text-end">{fmt(check.totalKg)}</td>
-          </tr>
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {rows.map(([label, source, kg, cls]) => (
+              <tr key={label + source} className="border-t border-line">
+                <td className="py-2 pe-3"><i className={`${cls} me-2 inline-block h-2.5 w-2.5`} />{label}</td>
+                <td className="num py-2 pe-3 text-muted">{source}</td>
+                <td className="num py-2 text-end font-semibold">{fmt(kg)}</td>
+              </tr>
+            ))}
+            <tr className="border-t-2 border-ink font-bold text-bad">
+              <td className="py-2" colSpan={2}>סה״כ מול מכסה של {fmt(check.limitKg)} ק״ג</td>
+              <td className="num py-2 text-end">{fmt(check.totalKg)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
 
       <div className="mt-4 rounded-card bg-sunken p-3.5">
         <div className="mb-1 flex flex-wrap items-center gap-2 text-[13.5px] font-semibold text-muted">
           הסבר <Origin kind="engine" />
         </div>
-        <p>{fmt(committed)} ק״ג מהמכסה תפוסים על ידי הזמנות ודרישות שעוד לא הגיעו. {updated ? 'המלאי כבר עודכן היום מתוך הדרישה, ועדכון נוסף ימתין לאימות לפי המדיניות.' : `המלאי הרשום לא עודכן מאז ${fmtDate(check.inventoryUpdatedAt)}.`} {passesAt >= 0 ? `אם המלאי בפועל הוא ${fmt(passesAt)} ק״ג או פחות, ההזמנה עומדת במכסה.` : 'גם בלי מלאי, ההתחייבויות הקיימות וההזמנה הזו עוברות את המכסה.'}</p>
+        <p>
+          {committed > 0 ? `${fmt(committed)} ק״ג מהמכסה תפוסים על ידי הזמנות ודרישות שעוד לא הגיעו. ` : ''}
+          {inventoryNote}{' '}
+          {passesAt >= 0
+            ? `אם המלאי בפועל הוא ${fmt(passesAt)} ק״ג או פחות, ההזמנה עומדת במכסה.`
+            : 'גם בלי מלאי, הכמות שבהזמנה וההתחייבויות הקיימות עוברות את המכסה.'}
+        </p>
       </div>
 
       {pending ? (
-        <p className="mt-4 rounded-card bg-warn-soft p-3.5 font-semibold text-warn">עדכון המלאי ל-{fmt(pending.actualKg)} ק״ג נרשם וממתין לאימות של גורם מורשה. הוא עדיין לא נספר.</p>
+        <p className="mt-4 rounded-card bg-warn-soft p-3.5 font-semibold text-warn">
+          עדכון המלאי ל-{fmt(pending.actualKg)} ק״ג נשלח לאימות מחלקת הבטיחות. הוא עדיין לא נספר, והשורה ממתינה להחלטה.
+        </p>
       ) : open ? (
         <InventoryForm s={s} line={line} check={check} dispatch={dispatch} onClose={() => setOpen(false)} />
       ) : (
@@ -186,17 +221,23 @@ function MaterialProblem({ s, line, check, allowed, dispatch }) {
           )}
         </div>
       )}
+      {allowed === 0 && !pending && <p className="mt-3 text-muted">אין כרגע כמות שעומדת במכסה. אפשר לעדכן מלאי, או להסיר את השורה.</p>}
     </div>
   )
 }
 
-function CampusProblem({ line, check, allowed, dispatch }) {
+function HardProblem({ line, check, allowed, dispatch }) {
   const group = seed.poisonGroups[check.groupId]
-  const holders = seed.campusHolders[check.groupId] ?? []
+  const annual = check.level === 'group_annual'
+  const holders = annual ? [] : seed.campusHolders[check.groupId] ?? []
   return (
-    <div className="mt-4">
+    <div className="mt-1">
       <p className="rounded-card bg-bad-soft p-3.5 text-bad">
-        <strong>ההזמנה חורגת מהיתר הרעלים של הקמפוס.</strong> קבוצת {group.name}: {fmt(check.usedKg)} ק״ג מוחזקים כבר, ועוד {fmt(check.orderKg)} בהזמנה הזו, סה״כ {fmt(check.totalKg)} מתוך {fmt(check.limitKg)} ק״ג שבהיתר.
+        {annual ? (
+          <><strong>ההזמנה חורגת מהכמות השנתית שבהיתר.</strong> קבוצת {group.name}: {fmt(check.ytdKg)} ק״ג נרכשו השנה, ועוד {fmt(check.orderKg)} בהזמנה הזו, סה״כ {fmt(check.totalKg)} מתוך {fmt(check.limitKg)} ק״ג.</>
+        ) : (
+          <><strong>ההזמנה חורגת מהיתר הרעלים של הקמפוס.</strong> קבוצת {group.name}: {fmt(check.usedKg)} ק״ג מוחזקים כבר, ועוד {fmt(check.orderKg)} בהזמנה הזו, סה״כ {fmt(check.totalKg)} מתוך {fmt(check.limitKg)} ק״ג שבהיתר.</>
+        )}
       </p>
       <p className="mt-3">זו תקרה שקבע הרגולטור. מחלקת הבטיחות אינה רשאית לאשר חריגה ממנה, ולכן אין כאן מסלול של בקשת חריגה.</p>
       {holders.length > 0 && (
@@ -207,22 +248,23 @@ function CampusProblem({ line, check, allowed, dispatch }) {
           ))}</tbody>
         </table>
       )}
-      <div className="mt-4 flex flex-wrap items-center gap-3">
+      <div className="mt-4">
         {allowed > 0 ? (
-          <Button onClick={() => dispatch({ type: 'set_qty', n: line.n, qty: allowed, materialId: line.materialId, reason: 'התאמה לכמות המותרת בהיתר הקמפוס', result: 'עומד בהיתר' })}>
+          <Button onClick={() => dispatch({ type: 'set_qty', n: line.n, qty: allowed, materialId: line.materialId, reason: annual ? 'התאמה לכמות השנתית המותרת' : 'התאמה לכמות המותרת בהיתר הקמפוס', result: 'עומד בהיתר' })}>
             הזמן את הכמות המותרת כרגע: {units(allowed)}
           </Button>
         ) : <span className="font-semibold">אין כרגע כמות מותרת להזמנה.</span>}
-        <Button kind="secondary" onClick={() => dispatch({ type: 'remove_line', n: line.n, materialId: line.materialId })}>הסר את השורה</Button>
       </div>
     </div>
   )
 }
 
-function GroupProblem({ line, check, allowed, campus, dispatch }) {
+function GroupProblem({ s, line, check, allowed, campus, dispatch }) {
   const group = seed.poisonGroups[check.groupId]
+  const e = s.requests.exception
+  const requested = e?.groupId === check.groupId ? e.status : null
   return (
-    <div className="mt-4">
+    <div className="mt-1">
       <p className="rounded-card bg-warn-soft p-3.5 text-warn">
         <strong>הדרישה חורגת ממכסת {group.name} של המעבדה</strong> ב-{fmt(check.overKg)} ק״ג. השורה הזו היא התורמת הגדולה ביותר.
       </p>
@@ -239,8 +281,11 @@ function GroupProblem({ line, check, allowed, campus, dispatch }) {
         </tbody>
       </table>
       <p className="mt-3">מכסת מעבדה היא הקצאה פנימית, ומחלקת הבטיחות רשאית להגדיל אותה כל עוד נשאר מקום בהיתר הקמפוס. כרגע בהיתר: <span className="num">{fmt(campus.totalKg)} מתוך {fmt(campus.limitKg)} ק״ג</span>.</p>
+      {requested === 'pending' && <p className="mt-3 rounded-card bg-sunken p-3.5 font-semibold">בקשת הגדלת המכסה נשלחה וממתינה להחלטת מחלקת הבטיחות.</p>}
       <div className="mt-4 flex flex-wrap gap-2">
-        <Button onClick={() => dispatch({ type: 'goto', step: 4 })}>בקש הגדלת מכסה</Button>
+        {requested !== 'pending' && (
+          <Button onClick={() => dispatch({ type: 'goto', step: 4 })}>{requested ? 'בקש שוב הגדלת מכסה' : 'בקש הגדלת מכסה'}</Button>
+        )}
         {allowed > 0 && allowed < line.qty && (
           <Button kind="secondary" onClick={() => dispatch({ type: 'set_qty', n: line.n, qty: allowed, materialId: line.materialId, reason: 'התאמה לכמות המותרת במכסת המעבדה', result: 'עומד במכסה' })}>
             הזמן את הכמות המותרת כרגע: {units(allowed)}
@@ -251,16 +296,46 @@ function GroupProblem({ line, check, allowed, campus, dispatch }) {
   )
 }
 
+/** How a request for this line stands with the safety department. */
+function RequestState({ what, request }) {
+  const status = request?.status
+  if (!status) return <p>{what} תישלח למחלקת הבטיחות יחד עם הפנייה. השורה לא תישלח ל-Oracle עד להחלטה.</p>
+  if (status === 'approved') return null
+  return (
+    <p className={status === 'pending' ? '' : 'rounded-card bg-bad-soft p-3.5 text-bad'}>
+      <strong>{what} {DECISION[status]}.</strong>
+      {request.reason ? ` נימוק: ${request.reason}.` : ''}
+      {status === 'rejected' && ' כדי להגיש את שאר הדרישה אפשר להסיר את השורה.'}
+      {status === 'returned' && ' אפשר לשלוח שוב את הפנייה, או להסיר את השורה.'}
+      {status === 'pending' && ' השורה לא תישלח ל-Oracle עד להחלטה.'}
+    </p>
+  )
+}
+
 function LineCard({ s, line, result, open, onToggle, dispatch }) {
   const q = seed.quote.lines.find((l) => l.n === line.n)
   const m = allMaterials[line.materialId]
-  const [tone, text] = STATUS[line.status]
+  const materialRequest = s.requests.material[line.materialId]?.status
+  const refused = { rejected: 'נדחה', returned: 'הוחזר להשלמה' }
+  let [tone, text] = STATUS[line.status]
+  if (line.status === 'pending_material' && refused[materialRequest]) {
+    [tone, text] = [materialRequest === 'rejected' ? 'bad' : 'warn', `הסיווג ${refused[materialRequest]}`]
+  } else if (line.status === 'pending_material' && !materialRequest) {
+    text = 'נדרש סיווג בבטיחות'
+  } else if (line.status === 'needs_safety' && refused[s.requests.exception?.status]) {
+    [tone, text] = [s.requests.exception.status === 'rejected' ? 'bad' : 'warn', `בקשת ההגדלה ${s.requests.exception.status === 'rejected' ? 'נדחתה' : 'הוחזרה להשלמה'}`]
+  }
   const problems = line.checks.filter(mine(line))
   const allowed = problems.length ? maxQtyThatPasses(currentData(s), engineState(s), line.n) : line.qty
   const hasChecks = line.checks.length > 0
   const materialFail = problems.find((c) => c.level === 'material_lab')
-  const campusFail = problems.find((c) => c.level === 'group_campus' || c.level === 'group_annual')
+  const hardFail = problems.find((c) => c.level === 'group_campus' || c.level === 'group_annual')
   const groupFail = problems.find((c) => c.level === 'group_lab')
+  const skuNeeded = line.sku?.status === 'request_needed'
+  const skuRequest = s.requests.sku[line.n]
+  const resolved = line.status === 'not_hazardous' || (line.status === 'ok' && !skuNeeded)
+  const groups = m ? m.groups.length : 0
+  const locked = Boolean(s.erp?.ok)
 
   return (
     <li className="card overflow-hidden">
@@ -273,71 +348,105 @@ function LineCard({ s, line, result, open, onToggle, dispatch }) {
             {hasChecks ? conversionText(line, m, q) : `${line.qty} × ${fmt(q.pack.size)} ${UNIT[q.pack.unit]}`}
           </span>
         </span>
-        {line.sku?.status === 'request_needed' && <Pill tone="info">בקשת מק״ט תישלח</Pill>}
+        {skuNeeded && <Pill tone={skuRequest?.status === 'rejected' ? 'bad' : 'info'}>{skuRequest?.status === 'rejected' ? 'בקשת המק״ט נדחתה' : skuRequest?.status === 'pending' ? 'ממתין למק״ט' : 'נדרש מק״ט לאריזה'}</Pill>}
         {line.qty !== q.qty && <Pill tone="mute">הכמות עודכנה מ-{q.qty} ל-{line.qty}</Pill>}
         <Pill tone={tone}>{text}</Pill>
       </button>
 
-      {open && hasChecks && (
-        <div className="border-t border-line px-5 pt-4 pb-5">
+      {open && (
+        <div className="space-y-4 border-t border-line px-5 pt-4 pb-5">
           {materialFail && <MaterialProblem s={s} line={line} check={materialFail} allowed={allowed} dispatch={dispatch} />}
-          {!materialFail && campusFail && <CampusProblem line={line} check={campusFail} allowed={allowed} dispatch={dispatch} />}
-          {!materialFail && !campusFail && groupFail && (
-            <GroupProblem line={line} check={groupFail} allowed={allowed} campus={result.groups[groupFail.groupId].campus} dispatch={dispatch} />
+          {!materialFail && hardFail && <HardProblem line={line} check={hardFail} allowed={allowed} dispatch={dispatch} />}
+          {!materialFail && !hardFail && groupFail && (
+            <GroupProblem s={s} line={line} check={groupFail} allowed={allowed} campus={result.groups[groupFail.groupId].campus} dispatch={dispatch} />
           )}
-          {line.training && !line.training.pass && <p className="mt-4 rounded-card bg-bad-soft p-3.5 font-semibold text-bad">ההדרכה "{line.training.name}" אינה בתוקף. אי אפשר להזמין את החומר עד לחידושה.</p>}
-          {!line.authorization.pass && <p className="mt-4 rounded-card bg-bad-soft p-3.5 font-semibold text-bad">המעבדה אינה מוסמכת לחומר הזה. יש לפנות למחלקת הבטיחות להסמכה.</p>}
+          {line.training && !line.training.pass && <p className="rounded-card bg-bad-soft p-3.5 font-semibold text-bad">ההדרכה "{line.training.name}" של המזמינה אינה בתוקף. אי אפשר להזמין את החומר עד לחידושה.</p>}
+          {line.authorization && !line.authorization.pass && <p className="rounded-card bg-bad-soft p-3.5 font-semibold text-bad">המעבדה אינה מוסמכת לחומר הזה. יש לפנות למחלקת הבטיחות להסמכה.</p>}
 
-          <h4 className={`mb-1 text-[14px] font-semibold text-muted ${problems.length ? 'mt-6' : ''}`}>ארבע רמות הבקרה</h4>
-          <Levels line={line} />
-          <h4 className="mt-4 mb-2 text-[14px] font-semibold text-muted">תנאים נוספים להזמנה</h4>
-          <Conditions line={line} result={result} />
+          {line.status === 'pending_material' && (
+            <RequestState what="טיוטת רשומת החומר שהכין ה-AI" request={s.requests.material[line.materialId]} />
+          )}
+          {line.status === 'ok' && skuNeeded && (
+            <>
+              <p>לאריזה הזו אין מק״ט ב-Oracle. הבדיקה מול המכסות כבר נעשתה, כי היא רצה על החומר ועל הכמות בק״ג.</p>
+              <RequestState what="בקשת המק״ט" request={skuRequest} />
+            </>
+          )}
+          {line.status === 'unconfirmed' && (
+            <div className="flex flex-wrap items-center gap-3">
+              <p>ה-AI לא היה בטוח בהתאמה של השורה הזו. היא אינה נספרת ואינה נשלחת עד שתאמתי אותה.</p>
+              <Button kind="secondary" onClick={() => dispatch({ type: 'goto', step: 2 })}>לאימות השורה</Button>
+            </div>
+          )}
+          {line.status === 'not_hazardous' && <p>הפריט אינו חומר מסוכן ואינו נבדק מול מכסות.</p>}
+          {line.status === 'missing_data' && <p className="text-bad">חסר נתון בקטלוג ({line.missing.join(', ')}), ולכן אי אפשר להמיר לק״ג. המערכת אינה מנחשת את הערך. יש לפנות למחלקת הבטיחות להשלמה.</p>}
+
+          {hasChecks && (
+            <div>
+              <h4 className="mb-1 text-[14px] font-semibold text-muted">
+                רמות הבקרה{groups > 1 ? `. החומר שייך ל-${groups} קבוצות רעל, ולכן רמות הקבוצה נבדקות לכל אחת מהן` : ''}
+              </h4>
+              <Levels line={line} />
+              <h4 className="mt-4 mb-2 text-[14px] font-semibold text-muted">תנאים נוספים להזמנה</h4>
+              <Conditions line={line} result={result} />
+            </div>
+          )}
+
+          {!resolved && !locked && (
+            <div className="border-t border-line pt-3">
+              <Button kind="quiet" className="!px-2 text-bad hover:!bg-bad-soft" onClick={() => dispatch({ type: 'remove_line', n: line.n })}>הסר את השורה מהדרישה</Button>
+            </div>
+          )}
         </div>
       )}
-      {open && line.status === 'pending_material' && (
-        <p className="border-t border-line px-5 py-4">החומר אינו בקטלוג. טיוטת הרשומה שהכין ה-AI תישלח לבדיקת מחלקת הבטיחות. השורה לא נספרת ולא נשלחת ל-Oracle עד לסיווג.</p>
-      )}
-      {open && line.status === 'not_hazardous' && <p className="border-t border-line px-5 py-4">הפריט אינו חומר מסוכן ואינו נבדק מול מכסות.</p>}
-      {open && line.status === 'missing_data' && <p className="border-t border-line px-5 py-4 text-bad">חסר נתון בקטלוג ({line.missing.join(', ')}), ולכן אי אפשר להמיר לק״ג. המערכת אינה מנחשת את הערך. יש לפנות למחלקת הבטיחות להשלמה.</p>}
     </li>
   )
 }
 
-const SELF = ['over_quota', 'blocked', 'missing_data']
-
-/** Screen 3: every line against the four limit levels, with the reason for any block. */
+/** Screen 3: every line against the limit levels, with the reason for any block. */
 export function Check({ s, result, dispatch }) {
   const firstProblem = result.lines.find((l) => !['ok', 'not_hazardous'].includes(l.status))
   const [open, setOpen] = useState(firstProblem?.n ?? null)
-  const count = (statuses) => result.lines.filter((l) => statuses.includes(l.status)).length
-  const selfFix = count(SELF)
-  const req = s.requests
-  const decisions = req ? [
-    ...Object.entries(req.material).map(([id, d]) => [`סיווג ${allMaterials[id].name}`, d]),
-    ...Object.entries(req.sku).map(([, d]) => [`מק״ט ל${allMaterials[d.materialId].name}`, d]),
-    ...(req.exception ? [[`הגדלת מכסת ${seed.poisonGroups[req.exception.groupId].name}`, req.exception]] : []),
-  ].filter(([, d]) => d.status === 'rejected' || d.status === 'returned') : []
-  const waitingInventory = Object.keys(s.pendingInventory).length
-  const toSafety = count(['needs_safety', 'pending_material']) +
-    result.lines.filter((l) => l.status === 'ok' && l.sku.status === 'request_needed').length + waitingInventory
+  const buckets = { pass: 0, yours: 0, safety: 0 }
+  for (const l of result.lines) buckets[bucketOf(s, l)] += 1
+  const out = sendable(s, result)
+  const decisions = safetyItems(s).filter((i) => i.status === 'rejected' || i.status === 'returned')
+  const ready = result.status === 'ready'
+
+  let note = 'יש שורות שדורשות טיפול שלך לפני שאפשר לשלוח.'
+  let action = <Button disabled>המשך לשליחה</Button>
+  if (ready) {
+    note = 'כל השורות עומדות בכל רמות הבקרה.'
+    action = <Button onClick={() => dispatch({ type: 'goto', step: 6 })}>המשך לשליחה</Button>
+  } else if (out.hasNew) {
+    note = buckets.yours > 0
+      ? 'אפשר לפנות למחלקת הבטיחות כבר עכשיו. לשליחה ל-Oracle צריך לטפל גם בשורות שבסמכותך.'
+      : 'כל מה שבסמכותך טופל. נותרו נושאים שבסמכות מחלקת הבטיחות.'
+    action = <Button onClick={() => dispatch({ type: 'goto', step: 4 })}>המשך: פנייה למחלקת הבטיחות</Button>
+  } else if (out.pendingCount > 0) {
+    note = buckets.yours > 0
+      ? 'יש פניות שממתינות למחלקת הבטיחות, ויש שורות שדורשות טיפול שלך.'
+      : 'הדרישה ממתינה להחלטת מחלקת הבטיחות.'
+    action = <Button onClick={() => dispatch({ type: 'goto', step: 5 })}>לסטטוס הפניות</Button>
+  }
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-[22px] font-bold">בדיקת מכסה</h1>
-          <p className="text-muted">כל שורה נבדקת מול ארבע רמות המגבלה, כולל הזמנות פתוחות ודרישות שבסבב אישורים.</p>
+          <p className="text-muted">כל שורה נבדקת מול כל רמות המגבלה, כולל הזמנות פתוחות ודרישות שבסבב אישורים.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Pill tone="ok">{count(['ok', 'not_hazardous'])} עוברות</Pill>
-          {selfFix > 0 && <Pill tone="bad">{selfFix} דורשות טיפול שלך</Pill>}
-          {toSafety > 0 && <Pill tone="warn">{toSafety} לטיפול הבטיחות</Pill>}
+          <Pill tone="ok">{count(buckets.pass, 'שורה אחת עוברת', 'שורות עוברות')}</Pill>
+          {buckets.yours > 0 && <Pill tone="bad">{count(buckets.yours, 'שורה אחת בטיפולך', 'שורות בטיפולך')}</Pill>}
+          {buckets.safety > 0 && <Pill tone="warn">{count(buckets.safety, 'שורה אחת בטיפול הבטיחות', 'שורות בטיפול הבטיחות')}</Pill>}
         </div>
       </div>
 
-      {decisions.map(([label, d]) => (
-        <p key={label} className={`rounded-card p-3.5 ${d.status === 'rejected' ? 'bg-bad-soft text-bad' : 'bg-warn-soft text-warn'}`} role="status">
-          <strong>מחלקת הבטיחות {d.status === 'rejected' ? 'דחתה' : 'החזירה להשלמה'}: {label}.</strong> נימוק: {d.decisionReason ?? d.reason}
+      {decisions.map((d) => (
+        <p key={d.kind + d.key} className={`rounded-card p-3.5 ${d.status === 'rejected' ? 'bg-bad-soft text-bad' : 'bg-warn-soft text-warn'}`} role="status">
+          <strong>מחלקת הבטיחות {d.status === 'rejected' ? 'דחתה' : 'החזירה להשלמה'}: {d.label}.</strong> נימוק: {d.reason}
         </p>
       ))}
 
@@ -349,14 +458,8 @@ export function Check({ s, result, dispatch }) {
       </ul>
 
       <Card className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-muted">
-          {selfFix > 0 ? 'יש שורות שדורשות טיפול שלך לפני שאפשר להמשיך.'
-            : toSafety > 0 ? 'כל מה שבסמכותך טופל. נותרו נושאים שבסמכות מחלקת הבטיחות.'
-            : 'כל השורות עומדות בכל רמות הבקרה.'}
-        </p>
-        {toSafety > 0 || selfFix > 0
-          ? <Button disabled={selfFix > 0} onClick={() => dispatch({ type: 'goto', step: 4 })}>המשך: פנייה למחלקת הבטיחות</Button>
-          : <Button onClick={() => dispatch({ type: 'goto', step: 6 })}>המשך לשליחה</Button>}
+        <p className="text-muted">{s.erp?.ok ? 'הדרישה כבר נקלטה ב-Oracle ואינה ניתנת לשינוי כאן.' : note}</p>
+        {s.erp?.ok ? <Button onClick={() => dispatch({ type: 'goto', step: 6 })}>לשליחה ותיעוד</Button> : action}
       </Card>
     </div>
   )

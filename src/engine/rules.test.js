@@ -4,10 +4,12 @@ import * as seed from '../data/seed.js'
 import { createErpClient } from './erp.js'
 import {
   canApproveLabGroupIncrease, declareInventory, evaluate, finalCheck, linesFromQuote,
-  maxQtyThatPasses, STATUS, toKg,
+  maxQtyThatPasses, STATUS, toKg, validateMaterialQuota,
 } from './rules.js'
 
-const baseState = () => ({ lines: linesFromQuote(seed.quote), date: seed.DEMO_DATE })
+const baseState = () => ({
+  lines: linesFromQuote(seed.quote), date: seed.DEMO_DATE, userId: 'u-noa', confirmed: { 4: true },
+})
 const withQty = (state, n, qty) => ({
   ...state,
   lines: state.lines.map((l) => (l.n === n ? { ...l, qty } : l)),
@@ -399,5 +401,127 @@ describe('exception approval by the safety department', () => {
 
   test('refused when the new quota still does not cover the requisition', () => {
     expect(canApproveLabGroupIncrease(seed, state(), 'TOX', 50).allowed).toBe(false)
+  })
+})
+
+describe('limit boundaries are compared on exact sums', () => {
+  const withAzideUsed = (kg) => ({
+    ...seed, poisonGroups: { ...seed.poisonGroups, AZ: { ...seed.poisonGroups.AZ, campusUsedKg: kg } },
+  })
+
+  test('0.4 g over the campus permit is a block, not a pass by rounding', () => {
+    const l = line(evaluate(withAzideUsed(4.8004), withQty(baseState(), 5, 2)), 5)
+    const c = check(l, 'group_campus', 'AZ')
+    expect(c.pass).toBe(false)
+    expect(c.overKg).toBeGreaterThan(0)
+    expect(c.totalKg).toBeGreaterThan(c.limitKg)
+  })
+
+  test('exactly at the limit passes', () => {
+    const c = check(line(evaluate(withAzideUsed(4.8), withQty(baseState(), 5, 2)), 5), 'group_campus', 'AZ')
+    expect(c.pass).toBe(true)
+    expect(c.totalKg).toBe(5)
+  })
+
+  test('a sum of decimals that equals the limit is not failed by float noise', () => {
+    const data = { ...seed, labGroupQuotaKg: { ...seed.labGroupQuotaKg, TOX: 52.5186 } }
+    expect(evaluate(data, withQty(baseState(), 5, 2)).groups.TOX.lab.pass).toBe(true)
+  })
+})
+
+describe('package units', () => {
+  test('millilitres and grams are converted, not read as kg', () => {
+    expect(toKg(seed.materials.ethanol, { size: 500, unit: 'mL' }, 1).countedKg).toBeCloseTo(0.4, 6)
+    expect(toKg(seed.materials.sodiumAzide, { size: 100, unit: 'g' }, 5).countedKg).toBeCloseTo(0.5, 6)
+  })
+
+  test('an unknown unit is flagged as missing data', () => {
+    const state = baseState()
+    state.lines = state.lines.map((l) => (l.n === 1 ? { ...l, pack: { size: 1, unit: 'gal' } } : l))
+    const l = line(evaluate(seed, state), 1)
+    expect(l.status).toBe('missing_data')
+    expect(l.missing).toEqual(['packUnit'])
+  })
+})
+
+describe('an AI match that needs confirmation', () => {
+  const unconfirmed = () => ({ ...baseState(), confirmed: {} })
+
+  test('is not counted and blocks the requisition until a person confirms it', () => {
+    const result = evaluate(seed, unconfirmed())
+    expect(line(result, 4).status).toBe('unconfirmed')
+    expect(line(result, 4).checks).toEqual([])
+    expect(result.groups.TOX.lab.contributions.map((c) => c.n)).not.toContain(4)
+  })
+
+  test('cannot become ready while unconfirmed, whatever else is resolved', () => {
+    const state = {
+      ...withQty(unconfirmed(), 5, 2),
+      inventoryOverrides: { ethanol: 5 },
+      labGroupQuotaOverrides: { TOX: 55 },
+      approvedMaterials: { thf: { quotaKg: 10, sku: 'CHM-10388-1000' } },
+      approvedSkus: { 6: 'CHM-10044-4000' },
+    }
+    expect(evaluate(seed, state).status).toBe('action_required')
+  })
+})
+
+describe('training belongs to the person who orders', () => {
+  test('a valid training of a colleague does not cover this user', () => {
+    const result = evaluate(seed, { ...baseState(), userId: 'u-other' })
+    expect(line(result, 4).training.pass).toBe(false)
+    expect(line(result, 4).status).toBe('blocked')
+  })
+})
+
+describe('inventory update direction and reason for verification', () => {
+  const policy = seed.declarationPolicy
+  const input = (over = {}) => ({
+    permissions: ['inventory.update'], recordedKg: 12, actualKg: 5, reason: 'x', eventType: 'consumption', ...over,
+  })
+
+  test('an increase cannot be reported as consumption', () => {
+    expect(declareInventory(policy, input({ actualKg: 20 })).error).toBe('direction_mismatch')
+  })
+
+  test('material received outside procurement must be counted, and raises the inventory', () => {
+    const d = declareInventory(policy, input({ actualKg: 14, eventType: 'received_other' }))
+    expect(d).toMatchObject({ ok: true, reductionKg: -2, effective: true })
+  })
+
+  test('receiving material cannot lower the inventory', () => {
+    expect(declareInventory(policy, input({ eventType: 'received_other' })).error).toBe('direction_mismatch')
+  })
+
+  test('says why verification is needed', () => {
+    expect(declareInventory(policy, input({ recordedKg: 30 })).verificationReason).toBe('above_threshold')
+    expect(declareInventory(policy, input({ declarationsLast30Days: 1 })).verificationReason).toBe('repeat_update')
+    expect(declareInventory(policy, input()).verificationReason).toBe(null)
+  })
+})
+
+describe('the size of a quota the safety department may set', () => {
+  const state = () => withQty(baseState(), 5, 2)
+
+  test('a lab quota larger than what the campus permit leaves is refused', () => {
+    const a = canApproveLabGroupIncrease(seed, state(), 'TOX', 99999)
+    expect(a.allowed).toBe(false)
+    expect(a.quotaWithinPermit).toBe(false)
+  })
+
+  test('the largest quota is the lab total plus the room left in the permit', () => {
+    const a = canApproveLabGroupIncrease(seed, state(), 'TOX', 55)
+    expect(a.maxQuotaKg).toBe(195.9)
+    expect(canApproveLabGroupIncrease(seed, state(), 'TOX', 195.9).allowed).toBe(true)
+    expect(canApproveLabGroupIncrease(seed, state(), 'TOX', 196).allowed).toBe(false)
+  })
+
+  test('a new material needs a positive quota inside its group quota in the lab', () => {
+    const thf = seed.proposedMaterials.thf
+    expect(validateMaterialQuota(seed, thf, 10)).toMatchObject({ ok: true })
+    expect(validateMaterialQuota(seed, thf, 0).ok).toBe(false)
+    expect(validateMaterialQuota(seed, thf, -5).ok).toBe(false)
+    expect(validateMaterialQuota(seed, thf, Number.NaN).ok).toBe(false)
+    expect(validateMaterialQuota(seed, thf, 1000000)).toMatchObject({ ok: false, maxKg: 150 })
   })
 })

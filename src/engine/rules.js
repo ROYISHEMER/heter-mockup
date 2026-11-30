@@ -14,12 +14,24 @@ export const STATUS = {
 }
 
 const r = (x) => Math.round(x * 1000) / 1000
+const r6 = (x) => Math.round(x * 1e6) / 1e6
+// Limits are compared on exact sums; this only absorbs binary float noise.
+const EPS = 1e-9
+
+// Package units the engine knows how to turn into kg. Volume needs a density.
+const UNITS = {
+  L: { perUnit: 1, volume: true },
+  mL: { perUnit: 0.001, volume: true },
+  kg: { perUnit: 1, volume: false },
+  g: { perUnit: 0.001, volume: false },
+}
 
 /** Convert an ordered package to kg: gross mass, and the mass that counts. */
 export function toKg(material, pack, qty) {
-  const perPack = pack.unit === 'L' ? pack.size * material.densityKgPerL : pack.size
-  const grossKg = r(perPack * qty * 1e3) / 1e3
-  return { grossKg, countedKg: Math.round(grossKg * material.countedFraction * 1e6) / 1e6 }
+  const u = UNITS[pack.unit]
+  const perPack = pack.size * u.perUnit * (u.volume ? material.densityKgPerL : 1)
+  const grossKg = r6(perPack * qty)
+  return { grossKg, countedKg: r6(grossKg * material.countedFraction) }
 }
 
 /** Turn the matched quote lines into requisition lines for the engine. */
@@ -28,6 +40,7 @@ export function linesFromQuote(quote) {
     n: l.n,
     materialId: l.match.materialId ?? l.match.proposedId ?? null,
     hazardous: l.match.hazardous !== false,
+    needsConfirmation: l.match.type === 'needs_confirmation',
     pack: l.pack,
     qty: l.qty,
   }))
@@ -49,14 +62,17 @@ function commitmentsOf(stock, excludeId) {
   return { openPoKg: sum('open_po'), pendingKg: sum('pending'), sources }
 }
 
-function limitCheck(level, limitKg, totalKg, exceptionAllowed, extra = {}) {
-  const total = r(totalKg)
+function limitCheck(level, limitKg, exactTotalKg, exceptionAllowed, extra = {}) {
+  const pass = exactTotalKg <= limitKg + EPS
+  // Display values are rounded to grams. An overage is never rounded away: when
+  // the limit is exceeded by less than a gram, the shown total is rounded up.
+  const shown = pass ? r(exactTotalKg) : Math.max(r(exactTotalKg), Math.ceil(exactTotalKg * 1000 - 1e-6) / 1000)
   return {
     level,
     limitKg,
-    totalKg: total,
-    overKg: total > limitKg ? r(total - limitKg) : 0,
-    pass: total <= limitKg,
+    totalKg: shown,
+    overKg: pass ? 0 : Math.max(r(exactTotalKg - limitKg), 0.001),
+    pass,
     exceptionAllowed,
     ...extra,
   }
@@ -79,10 +95,12 @@ function preconditions(data, state) {
 
 function trainingCheck(data, state, material) {
   if (!material.requiresTraining) return null
-  const t = data.lab.trainings.find((x) => x.id === material.requiresTraining)
+  // Training is personal: it must belong to the user who places the order.
+  const all = data.lab.trainings.filter((x) => x.id === material.requiresTraining)
+  const t = all.find((x) => !state.userId || x.userId === state.userId)
   return {
     id: material.requiresTraining,
-    name: t?.name ?? material.requiresTraining,
+    name: (t ?? all[0])?.name ?? material.requiresTraining,
     validUntil: t?.validUntil ?? null,
     pass: Boolean(t) && t.validUntil >= state.date,
   }
@@ -90,7 +108,9 @@ function trainingCheck(data, state, material) {
 
 function missingFields(material, pack) {
   const missing = []
-  if (pack.unit === 'L' && !(material.densityKgPerL > 0)) missing.push('densityKgPerL')
+  const u = UNITS[pack.unit]
+  if (!u) missing.push('packUnit')
+  if (u?.volume && !(material.densityKgPerL > 0)) missing.push('densityKgPerL')
   if (!(material.countedFraction > 0)) missing.push('countedFraction')
   return missing
 }
@@ -101,10 +121,13 @@ export function evaluate(data, state) {
   const quotaOverrides = state.labGroupQuotaOverrides ?? {}
   const approved = state.approvedMaterials ?? {}
   const approvedSkus = state.approvedSkus ?? {}
+  const confirmed = state.confirmed ?? {}
 
   // Resolve each line to a material and a counted quantity.
   const resolved = state.lines.map((l) => {
     if (!l.hazardous) return { ...l, kind: 'not_hazardous' }
+    // A match the AI was unsure about does not count until a person confirms it.
+    if (l.needsConfirmation && !confirmed[l.n]) return { ...l, kind: 'unconfirmed' }
     const known = data.materials[l.materialId]
     const proposed = data.proposedMaterials?.[l.materialId]
     if (!known && !(proposed && approved[l.materialId])) return { ...l, kind: 'pending_material' }
@@ -141,8 +164,8 @@ export function evaluate(data, state) {
     }
     const contributions = active
       .filter((l) => l.material.groups.includes(g.id))
-      .map((l) => ({ n: l.n, materialId: l.materialId, kg: r(l.countedKg) }))
-    const orderKg = contributions.reduce((sum, c) => sum + c.kg, 0)
+      .map((l) => ({ n: l.n, materialId: l.materialId, kg: r(l.countedKg), exactKg: l.countedKg }))
+    const orderKg = contributions.reduce((sum, c) => sum + c.exactKg, 0)
     const primaryLineN = contributions.length
       ? contributions.reduce((a, b) => (b.kg > a.kg ? b : a)).n
       : null
@@ -170,13 +193,14 @@ export function evaluate(data, state) {
     }
     const inventoryKg = inventoryOverrides[l.materialId] ?? s.inventoryKg
     const c = commitmentsOf(s, state.requisitionId)
-    const thisRequestKg = r(active
+    const exactRequestKg = active
       .filter((x) => x.materialId === l.materialId)
-      .reduce((sum, x) => sum + x.countedKg, 0))
+      .reduce((sum, x) => sum + x.countedKg, 0)
+    const thisRequestKg = r(exactRequestKg)
     const breakdown = { inventoryKg, openPoKg: c.openPoKg, pendingKg: c.pendingKg, thisRequestKg }
     const checks = [
       limitCheck('material_lab', s.quotaKg,
-        inventoryKg + c.openPoKg + c.pendingKg + thisRequestKg, true,
+        inventoryKg + c.openPoKg + c.pendingKg + exactRequestKg, true,
         {
           breakdown,
           sources: c.sources,
@@ -239,26 +263,56 @@ export function maxQtyThatPasses(data, state, n) {
 export function declareInventory(policy, input) {
   const { permissions = [], recordedKg, actualKg, reason, eventType, declarationsLast30Days = 0 } = input
   if (!permissions.includes('inventory.update')) return { ok: false, error: 'not_permitted' }
-  if (!(actualKg >= 0)) return { ok: false, error: 'invalid_quantity' }
+  if (!(actualKg >= 0) || !Number.isFinite(actualKg)) return { ok: false, error: 'invalid_quantity' }
   if (!policy.eventTypes[eventType]) return { ok: false, error: 'event_type_required' }
   if (policy.reasonRequired && !reason?.trim()) return { ok: false, error: 'reason_required' }
   const reductionKg = r(recordedKg - actualKg)
-  const requiresVerification =
-    reductionKg > policy.verificationAboveKg ||
-    declarationsLast30Days >= policy.maxSelfUpdatesPer30Days
-  return { ok: true, reductionKg, requiresVerification, effective: !requiresVerification }
+  if (reductionKg === 0) return { ok: false, error: 'no_change' }
+  // The kind of event must agree with the direction of the change.
+  const raises = policy.raisingEventTypes.includes(eventType)
+  const lowers = policy.loweringEventTypes.includes(eventType)
+  if ((reductionKg < 0 && !raises) || (reductionKg > 0 && !lowers)) {
+    return { ok: false, error: 'direction_mismatch' }
+  }
+  let verificationReason = null
+  if (declarationsLast30Days >= policy.maxSelfUpdatesPer30Days) verificationReason = 'repeat_update'
+  if (reductionKg > policy.verificationAboveKg) verificationReason = 'above_threshold'
+  return {
+    ok: true, reductionKg, verificationReason,
+    requiresVerification: verificationReason !== null, effective: verificationReason === null,
+  }
 }
 
-/** The safety department may raise a lab quota only inside the campus permit. */
+/**
+ * The safety department may raise a lab quota only inside the campus permit:
+ * the requisition must fit the permit, and the quota itself may not exceed what
+ * the lab holds plus the room the permit still leaves.
+ */
 export function canApproveLabGroupIncrease(data, state, groupId, newQuotaKg) {
   const overrides = { ...(state.labGroupQuotaOverrides ?? {}), [groupId]: newQuotaKg }
   const g = evaluate(data, { ...state, labGroupQuotaOverrides: overrides }).groups[groupId]
+  const campusHeadroomKg = r(g.campus.limitKg - g.campus.totalKg)
+  const maxQuotaKg = r(g.lab.totalKg + Math.max(campusHeadroomKg, 0))
+  const valid = Number.isFinite(newQuotaKg) && newQuotaKg > 0
+  const withinPermit = g.campus.pass && g.annual.pass
+  const quotaWithinPermit = valid && newQuotaKg <= maxQuotaKg + EPS
   return {
-    allowed: g.lab.pass && g.campus.pass && g.annual.pass,
-    coversRequisition: g.lab.pass,
-    withinPermit: g.campus.pass && g.annual.pass,
-    campusHeadroomKg: r(g.campus.limitKg - g.campus.totalKg),
+    allowed: valid && g.lab.pass && withinPermit && quotaWithinPermit,
+    coversRequisition: valid && g.lab.pass,
+    withinPermit,
+    quotaWithinPermit,
+    campusHeadroomKg,
+    maxQuotaKg,
+    neededKg: g.lab.totalKg,
   }
+}
+
+/** A lab quota for a newly classified material: positive, and inside its group quota in the lab. */
+export function validateMaterialQuota(data, material, quotaKg) {
+  const maxKg = Math.min(...material.groups.map((g) => data.labGroupQuotaKg[g]))
+  if (!Number.isFinite(quotaKg) || quotaKg <= 0) return { ok: false, error: 'not_positive', maxKg }
+  if (quotaKg > maxKg) return { ok: false, error: 'above_group_quota', maxKg }
+  return { ok: true, maxKg }
 }
 
 /**

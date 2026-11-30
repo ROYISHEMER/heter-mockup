@@ -59,7 +59,8 @@ body {
   line-height: 1.55;
 }
 .num { font-variant-numeric: tabular-nums; }
-.card { background: var(--surface); border: var(--card-border); border-radius: var(--radius); }
+.card { background: var(--surface); border: var(--card-border); border-radius: var(--radius); min-width: 0; }
+html, body { overflow-x: clip; }
 :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 
 /* The graduated scale: the one signature element of the design. */
