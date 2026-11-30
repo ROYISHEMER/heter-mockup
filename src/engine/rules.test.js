@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'vitest'
 
 import * as seed from '../data/seed.js'
+import { createErpClient } from './erp.js'
 import {
-  canApproveLabGroupIncrease, declareInventory, evaluate, linesFromQuote, maxQtyThatPasses, toKg,
+  canApproveLabGroupIncrease, declareInventory, evaluate, finalCheck, linesFromQuote,
+  maxQtyThatPasses, STATUS, toKg,
 } from './rules.js'
 
 const baseState = () => ({ lines: linesFromQuote(seed.quote), date: seed.DEMO_DATE })
@@ -187,38 +189,194 @@ describe('requisition status', () => {
       ...withQty(baseState(), 5, 2),
       inventoryOverrides: { ethanol: 5 },
       labGroupQuotaOverrides: { TOX: 55 },
-      approvedMaterials: { thf: { quotaKg: 10 } },
+      approvedMaterials: { thf: { quotaKg: 10, sku: 'CHM-10388-1000' } },
+      approvedSkus: { 6: 'CHM-10044-4000' },
     }
     expect(evaluate(seed, state).status).toBe('ready')
   })
 })
 
-describe('inventory declaration', () => {
+describe('inventory update from inside the requisition', () => {
   const policy = seed.declarationPolicy
+  const input = (over = {}) => ({
+    permissions: seed.users.researcher.permissions,
+    recordedKg: 12, actualKg: 5, reason: 'צריכה שוטפת', eventType: 'consumption', ...over,
+  })
+
+  test('uses the permission the user already has, and refuses without it', () => {
+    expect(declareInventory(policy, input({ permissions: [] }))).toMatchObject({
+      ok: false, error: 'not_permitted',
+    })
+  })
 
   test('a reason is required', () => {
-    expect(declareInventory(policy, { recordedKg: 12, actualKg: 5, reason: ' ' }).ok).toBe(false)
+    expect(declareInventory(policy, input({ reason: ' ' })).error).toBe('reason_required')
   })
 
-  test('a 7 kg reduction is accepted without the safety department', () => {
-    const d = declareInventory(policy, { recordedKg: 12, actualKg: 5, reason: 'צריכה שוטפת' })
-    expect(d).toMatchObject({ ok: true, reductionKg: 7, requiresSafetyApproval: false })
-  })
-
-  test('a reduction above the threshold needs the safety department', () => {
-    const d = declareInventory(policy, { recordedKg: 30, actualKg: 5, reason: 'צריכה שוטפת' })
-    expect(d.requiresSafetyApproval).toBe(true)
-  })
-
-  test('a second self declaration within 30 days needs the safety department', () => {
-    const d = declareInventory(policy, {
-      recordedKg: 12, actualKg: 5, reason: 'צריכה שוטפת', declarationsLast30Days: 1,
-    })
-    expect(d.requiresSafetyApproval).toBe(true)
+  test('the kind of event is required, because not every gap is consumption', () => {
+    expect(declareInventory(policy, input({ eventType: undefined })).error).toBe('event_type_required')
   })
 
   test('a negative quantity is rejected', () => {
-    expect(declareInventory(policy, { recordedKg: 12, actualKg: -1, reason: 'x' }).ok).toBe(false)
+    expect(declareInventory(policy, input({ actualKg: -1 })).ok).toBe(false)
+  })
+
+  test('within the policy it takes effect at once', () => {
+    expect(declareInventory(policy, input())).toMatchObject({
+      ok: true, reductionKg: 7, requiresVerification: false, effective: true,
+    })
+  })
+
+  test('above the policy threshold it waits for verification and does not count yet', () => {
+    expect(declareInventory(policy, input({ recordedKg: 30 }))).toMatchObject({
+      ok: true, requiresVerification: true, effective: false,
+    })
+  })
+
+  test('a second update within 30 days waits for verification', () => {
+    expect(declareInventory(policy, input({ declarationsLast30Days: 1 })).effective).toBe(false)
+  })
+
+  test('the organisation can require verification of every update', () => {
+    const strict = { ...policy, verificationAboveKg: 0 }
+    expect(declareInventory(strict, input()).effective).toBe(false)
+  })
+})
+
+describe('each commitment is counted once', () => {
+  const ethanolWith = (commitments) => ({
+    ...seed,
+    labStock: { ...seed.labStock, ethanol: { ...seed.labStock.ethanol, commitments } },
+  })
+
+  test('the breakdown names the documents behind the numbers', () => {
+    const c = check(line(evaluate(seed, baseState()), 1), 'material_lab')
+    expect(c.sources.map((s) => s.id)).toEqual(['PO-88231', 'REQ-5519'])
+  })
+
+  test('a requisition that became a purchase order is not counted in both stages', () => {
+    const data = ethanolWith([
+      { id: 'PO-88231', stage: 'open_po', kg: 20 },
+      { id: 'REQ-5519', stage: 'pending', kg: 15 },
+      { id: 'REQ-5519', stage: 'open_po', kg: 15 },
+    ])
+    const c = check(line(evaluate(data, baseState()), 1), 'material_lab')
+    expect(c.breakdown).toMatchObject({ openPoKg: 35, pendingKg: 0 })
+    expect(c.totalKg).toBe(55)
+  })
+
+  test('the requisition being checked is not counted against itself', () => {
+    const data = ethanolWith([
+      ...seed.labStock.ethanol.commitments,
+      { id: 'REQ-6001', stage: 'pending', kg: 8 },
+    ])
+    const state = { ...baseState(), requisitionId: 'REQ-6001' }
+    expect(check(line(evaluate(data, state), 1), 'material_lab').totalKg).toBe(55)
+  })
+})
+
+describe('lab authorisation for a material', () => {
+  test('a lab that is not authorised for the material is blocked on that line only', () => {
+    const data = {
+      ...seed,
+      lab: { ...seed.lab, authorizedMaterials: seed.lab.authorizedMaterials.filter((m) => m !== 'dcm') },
+    }
+    const result = evaluate(data, baseState())
+    expect(line(result, 3).authorization.pass).toBe(false)
+    expect(line(result, 3).status).toBe('blocked')
+    expect(line(result, 2).authorization.pass).toBe(true)
+  })
+})
+
+describe('packages and ERP item numbers', () => {
+  test('a known package resolves to its item number', () => {
+    expect(line(evaluate(seed, baseState()), 1).sku).toEqual({ status: 'exists', code: 'CHM-10021-2500' })
+  })
+
+  test('a new package is still checked against the limits, and an item request is prepared', () => {
+    const l = line(evaluate(seed, baseState()), 6)
+    expect(l.status).toBe('ok')
+    expect(l.sku.status).toBe('request_needed')
+  })
+
+  test('the requisition is not ready while an item number is missing', () => {
+    const resolved = {
+      ...withQty(baseState(), 5, 2),
+      inventoryOverrides: { ethanol: 5 },
+      labGroupQuotaOverrides: { TOX: 55 },
+      approvedMaterials: { thf: { quotaKg: 10, sku: 'CHM-10388-1000' } },
+    }
+    expect(evaluate(seed, resolved).status).toBe('action_required')
+    const withSku = { ...resolved, approvedSkus: { 6: 'CHM-10044-4000' } }
+    expect(evaluate(seed, withSku).status).toBe('ready')
+  })
+})
+
+describe('missing data is flagged, never guessed', () => {
+  test('a liquid without a density cannot be converted', () => {
+    const data = {
+      ...seed,
+      materials: { ...seed.materials, methanol: { ...seed.materials.methanol, densityKgPerL: null } },
+    }
+    const l = line(evaluate(data, baseState()), 2)
+    expect(l.status).toBe('missing_data')
+    expect(l.missing).toEqual(['densityKgPerL'])
+  })
+})
+
+describe('final check before handing over to the ERP', () => {
+  const resolved = () => ({
+    ...withQty(baseState(), 5, 2),
+    inventoryOverrides: { ethanol: 5 },
+    labGroupQuotaOverrides: { TOX: 55 },
+    approvedMaterials: { thf: { quotaKg: 10, sku: 'CHM-10388-1000' } },
+    approvedSkus: { 6: 'CHM-10044-4000' },
+  })
+
+  test('unchanged data: clear to submit', () => {
+    const before = evaluate(seed, resolved())
+    expect(finalCheck(seed, resolved(), before)).toMatchObject({ canSubmit: true, changedLines: [] })
+  })
+
+  test('another requisition arrived meanwhile: stops and names the line', () => {
+    const before = evaluate(seed, resolved())
+    const fresh = {
+      ...seed,
+      labStock: {
+        ...seed.labStock,
+        ethanol: {
+          ...seed.labStock.ethanol,
+          commitments: [...seed.labStock.ethanol.commitments, { id: 'REQ-6050', stage: 'pending', kg: 4 }],
+        },
+      },
+    }
+    expect(finalCheck(fresh, resolved(), before)).toMatchObject({ canSubmit: false, changedLines: [1] })
+  })
+})
+
+describe('ERP hand-over (simulated)', () => {
+  const requisition = { id: 'REQ-6001', lines: [1, 2, 3] }
+
+  test('accepted by the ERP is not the same as purchase approved', () => {
+    const erp = createErpClient()
+    const res = erp.submit(requisition, { idempotencyKey: 'k1' })
+    expect(res).toMatchObject({ ok: true, status: STATUS.SUBMITTED_TO_ERP })
+    expect(erp.statusOf(res.erpNumber)).toBe(STATUS.PENDING_ERP_APPROVAL)
+  })
+
+  test('sending twice does not create two requisitions', () => {
+    const erp = createErpClient()
+    const a = erp.submit(requisition, { idempotencyKey: 'k1' })
+    const b = erp.submit(requisition, { idempotencyKey: 'k1' })
+    expect(b.erpNumber).toBe(a.erpNumber)
+    expect(erp.count()).toBe(1)
+  })
+
+  test('when the ERP is unavailable nothing is marked as sent', () => {
+    const erp = createErpClient()
+    erp.setAvailable(false)
+    expect(erp.submit(requisition, { idempotencyKey: 'k2' })).toEqual({ ok: false, error: 'erp_unavailable' })
+    expect(erp.count()).toBe(0)
   })
 })
 

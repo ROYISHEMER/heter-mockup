@@ -1,5 +1,17 @@
 // Deterministic rule engine. No AI here: the same input always gives the same
-// result, and every result carries the numbers that explain it.
+// result, and every result carries the numbers and sources that explain it.
+
+export const RULES_VERSION = 'כללי בקרה 1.0 (2026-12-01)'
+
+export const STATUS = {
+  DRAFT: 'draft',
+  PENDING_REVIEW: 'pending_review',
+  PENDING_SAFETY: 'pending_safety',
+  BLOCKED: 'blocked',
+  READY: 'ready',
+  SUBMITTED_TO_ERP: 'submitted_to_erp',
+  PENDING_ERP_APPROVAL: 'pending_erp_approval',
+}
 
 const r = (x) => Math.round(x * 1000) / 1000
 
@@ -10,7 +22,7 @@ export function toKg(material, pack, qty) {
   return { grossKg, countedKg: Math.round(grossKg * material.countedFraction * 1e6) / 1e6 }
 }
 
-/** Turn the AI-matched quote lines into requisition lines for the engine. */
+/** Turn the matched quote lines into requisition lines for the engine. */
 export function linesFromQuote(quote) {
   return quote.lines.map((l) => ({
     n: l.n,
@@ -19,6 +31,22 @@ export function linesFromQuote(quote) {
     pack: l.pack,
     qty: l.qty,
   }))
+}
+
+/**
+ * Open purchase orders and pending requisitions for one material. A document is
+ * counted once, at its latest stage, and the requisition being checked is left out.
+ */
+function commitmentsOf(stock, excludeId) {
+  const byId = new Map()
+  for (const c of stock.commitments ?? []) {
+    if (c.id === excludeId) continue
+    const seen = byId.get(c.id)
+    if (!seen || c.stage === 'open_po') byId.set(c.id, c)
+  }
+  const sources = [...byId.values()]
+  const sum = (stage) => r(sources.filter((c) => c.stage === stage).reduce((s, c) => s + c.kg, 0))
+  return { openPoKg: sum('open_po'), pendingKg: sum('pending'), sources }
 }
 
 function limitCheck(level, limitKg, totalKg, exceptionAllowed, extra = {}) {
@@ -60,18 +88,19 @@ function trainingCheck(data, state, material) {
   }
 }
 
+function missingFields(material, pack) {
+  const missing = []
+  if (pack.unit === 'L' && !(material.densityKgPerL > 0)) missing.push('densityKgPerL')
+  if (!(material.countedFraction > 0)) missing.push('countedFraction')
+  return missing
+}
+
 /** Evaluate a requisition against every limit level and precondition. */
 export function evaluate(data, state) {
   const inventoryOverrides = state.inventoryOverrides ?? {}
   const quotaOverrides = state.labGroupQuotaOverrides ?? {}
   const approved = state.approvedMaterials ?? {}
-
-  const stockOf = (id) => {
-    const s = data.labStock[id] ?? {
-      quotaKg: approved[id]?.quotaKg ?? 0, inventoryKg: 0, openPoKg: 0, pendingKg: 0,
-    }
-    return { ...s, inventoryKg: inventoryOverrides[id] ?? s.inventoryKg }
-  }
+  const approvedSkus = state.approvedSkus ?? {}
 
   // Resolve each line to a material and a counted quantity.
   const resolved = state.lines.map((l) => {
@@ -80,9 +109,22 @@ export function evaluate(data, state) {
     const proposed = data.proposedMaterials?.[l.materialId]
     if (!known && !(proposed && approved[l.materialId])) return { ...l, kind: 'pending_material' }
     const material = known ?? proposed
-    return { ...l, kind: 'active', material, ...toKg(material, l.pack, l.qty) }
+    const missing = missingFields(material, l.pack)
+    if (missing.length) return { ...l, kind: 'missing_data', material, missing }
+    return { ...l, kind: 'active', material, isNew: !known, ...toKg(material, l.pack, l.qty) }
   })
   const active = resolved.filter((l) => l.kind === 'active')
+
+  const skuOf = (l) => {
+    if (l.isNew) {
+      const code = approved[l.materialId]?.sku
+      return code ? { status: 'exists', code } : { status: 'request_needed', code: null }
+    }
+    const found = l.material.skus?.find((s) => s.size === l.pack.size && s.unit === l.pack.unit)
+    if (found) return { status: 'exists', code: found.sku }
+    if (approvedSkus[l.n]) return { status: 'exists', code: approvedSkus[l.n] }
+    return { status: 'request_needed', code: null }
+  }
 
   // Poison groups: lab quota, campus permit, annual quantity.
   const groups = {}
@@ -93,7 +135,8 @@ export function evaluate(data, state) {
       const m = data.materials[id]
       if (!m?.groups.includes(g.id)) continue
       const inv = inventoryOverrides[id] ?? s.inventoryKg
-      heldKg += inv + s.openPoKg + s.pendingKg
+      const c = commitmentsOf(s, state.requisitionId)
+      heldKg += inv + c.openPoKg + c.pendingKg
       declaredReductionKg += s.inventoryKg - inv
     }
     const contributions = active
@@ -118,41 +161,57 @@ export function evaluate(data, state) {
   const pre = preconditions(data, state)
 
   const lines = resolved.map((l) => {
-    if (l.kind !== 'active') {
-      return { n: l.n, materialId: l.materialId, qty: l.qty, status: l.kind, checks: [] }
+    const base = { n: l.n, materialId: l.materialId, qty: l.qty }
+    if (l.kind === 'missing_data') return { ...base, status: l.kind, missing: l.missing, checks: [] }
+    if (l.kind !== 'active') return { ...base, status: l.kind, checks: [] }
+
+    const s = data.labStock[l.materialId] ?? {
+      quotaKg: approved[l.materialId]?.quotaKg ?? 0, inventoryKg: 0, commitments: [],
     }
-    const s = stockOf(l.materialId)
+    const inventoryKg = inventoryOverrides[l.materialId] ?? s.inventoryKg
+    const c = commitmentsOf(s, state.requisitionId)
     const thisRequestKg = r(active
       .filter((x) => x.materialId === l.materialId)
       .reduce((sum, x) => sum + x.countedKg, 0))
-    const breakdown = {
-      inventoryKg: s.inventoryKg, openPoKg: s.openPoKg, pendingKg: s.pendingKg, thisRequestKg,
-    }
+    const breakdown = { inventoryKg, openPoKg: c.openPoKg, pendingKg: c.pendingKg, thisRequestKg }
     const checks = [
       limitCheck('material_lab', s.quotaKg,
-        s.inventoryKg + s.openPoKg + s.pendingKg + thisRequestKg, true, { breakdown }),
+        inventoryKg + c.openPoKg + c.pendingKg + thisRequestKg, true,
+        {
+          breakdown,
+          sources: c.sources,
+          recordedInventoryKg: s.inventoryKg,
+          inventoryUpdatedAt: s.inventoryUpdatedAt ?? null,
+        }),
       ...l.material.groups.flatMap((g) => [groups[g].lab, groups[g].campus, groups[g].annual]),
     ]
     const training = trainingCheck(data, state, l.material)
+    const authorization = {
+      pass: l.isNew ? true : (data.lab.authorizedMaterials ?? []).includes(l.materialId),
+    }
 
     // A failing group check is attributed to its largest contributor.
-    const mine = checks.filter((c) => !c.pass && (c.level === 'material_lab' || c.primaryLineN === l.n))
+    const mine = checks.filter((k) => !k.pass && (k.level === 'material_lab' || k.primaryLineN === l.n))
     let status = 'ok'
-    if (mine.some((c) => c.level === 'group_lab')) status = 'needs_safety'
-    if (mine.some((c) => c.level === 'material_lab')) status = 'over_quota'
-    if (mine.some((c) => !c.exceptionAllowed) || (training && !training.pass)) status = 'blocked'
+    if (mine.some((k) => k.level === 'group_lab')) status = 'needs_safety'
+    if (mine.some((k) => k.level === 'material_lab')) status = 'over_quota'
+    if (mine.some((k) => !k.exceptionAllowed) || (training && !training.pass) || !authorization.pass) {
+      status = 'blocked'
+    }
 
     return {
-      n: l.n, materialId: l.materialId, qty: l.qty, status,
-      grossKg: l.grossKg, countedKg: l.countedKg, checks, training,
+      ...base, status, grossKg: l.grossKg, countedKg: l.countedKg, checks, training, authorization,
+      sku: skuOf(l),
     }
   })
 
+  const resolvedLine = (l) =>
+    l.status === 'not_hazardous' || (l.status === 'ok' && l.sku.status === 'exists')
   let status = 'action_required'
   if (pre.some((p) => !p.pass)) status = 'blocked'
-  else if (lines.every((l) => l.status === 'ok' || l.status === 'not_hazardous')) status = 'ready'
+  else if (lines.every(resolvedLine)) status = 'ready'
 
-  return { status, preconditions: pre, lines, groups }
+  return { status, rulesVersion: RULES_VERSION, preconditions: pre, lines, groups }
 }
 
 /** Largest quantity of a line (up to the quoted one) that clears what blocks it now. */
@@ -172,15 +231,22 @@ export function maxQtyThatPasses(data, state, n) {
   return 0
 }
 
-/** Validate a researcher's declaration of the actual inventory of one material. */
-export function declareInventory(policy, { recordedKg, actualKg, reason, declarationsLast30Days = 0 }) {
+/**
+ * Validate an inventory update made from inside the requisition. It relies on the
+ * permission the user already holds, and on a policy the organisation configures.
+ * An update that needs verification is recorded but does not count until verified.
+ */
+export function declareInventory(policy, input) {
+  const { permissions = [], recordedKg, actualKg, reason, eventType, declarationsLast30Days = 0 } = input
+  if (!permissions.includes('inventory.update')) return { ok: false, error: 'not_permitted' }
   if (!(actualKg >= 0)) return { ok: false, error: 'invalid_quantity' }
+  if (!policy.eventTypes[eventType]) return { ok: false, error: 'event_type_required' }
   if (policy.reasonRequired && !reason?.trim()) return { ok: false, error: 'reason_required' }
   const reductionKg = r(recordedKg - actualKg)
-  const requiresSafetyApproval =
-    reductionKg > policy.safetyApprovalAboveKg ||
-    declarationsLast30Days >= policy.maxSelfDeclarationsPer30Days
-  return { ok: true, reductionKg, requiresSafetyApproval }
+  const requiresVerification =
+    reductionKg > policy.verificationAboveKg ||
+    declarationsLast30Days >= policy.maxSelfUpdatesPer30Days
+  return { ok: true, reductionKg, requiresVerification, effective: !requiresVerification }
 }
 
 /** The safety department may raise a lab quota only inside the campus permit. */
@@ -193,4 +259,16 @@ export function canApproveLabGroupIncrease(data, state, groupId, newQuotaKg) {
     withinPermit: g.campus.pass && g.annual.pass,
     campusHeadroomKg: r(g.campus.limitKg - g.campus.totalKg),
   }
+}
+
+/**
+ * Re-run every check on fresh data right before the hand-over to the ERP, because
+ * other requisitions may have arrived since the first check.
+ */
+export function finalCheck(freshData, state, previous) {
+  const result = evaluate(freshData, state)
+  const changedLines = result.lines
+    .filter((l) => previous.lines.find((p) => p.n === l.n)?.status !== l.status)
+    .map((l) => l.n)
+  return { canSubmit: result.status === 'ready', result, changedLines }
 }
