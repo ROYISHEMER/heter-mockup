@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>Heter: הנחות ושאלות פתוחות לבירור עם הלקוח</title>
+<style>
+  @page { size: A4; margin: 16mm 15mm 16mm; }
+  * { box-sizing: border-box; }
+  body { font: 10.4pt/1.55 "Arial Hebrew", "Heebo", Arial, sans-serif; color: #10262e; margin: 0; }
+  header { background: #0a4a52; color: #f1f6f7; padding: 16px 20px 14px; border-radius: 4px; }
+  h1 { font-size: 21pt; margin: 0; line-height: 1.2; }
+  header p { margin: 5px 0 0; font-size: 11pt; color: #bfd8d5; }
+  h2 { font-size: 15pt; color: #0a4a52; border-bottom: 2px solid #0b6e79; padding-bottom: 3px; margin: 20px 0 8px; break-after: avoid; }
+  h3 { font-size: 11.6pt; color: #0b6e79; margin: 12px 0 3px; break-after: avoid; }
+  p { margin: 4px 0; }
+  .intro { color: #4c636c; margin: 6px 0 2px; }
+  table { width: 100%; border-collapse: collapse; margin: 6px 0 4px; font-size: 9.7pt; }
+  th { background: #e3f1f2; color: #0a4a52; text-align: right; padding: 5px 8px; font-weight: 700; border-bottom: 2px solid #0b6e79; }
+  td { border-bottom: 1px solid #d3e0e3; padding: 5px 8px; vertical-align: top; }
+  tr { break-inside: avoid; }
+  td.n { width: 26px; font-weight: 700; color: #0b6e79; font-variant-numeric: tabular-nums; }
+  td.why { color: #4c636c; width: 38%; }
+  ol.q { margin: 2px 0 0; padding: 0; list-style: none; }
+  ol.q li { display: flex; gap: 10px; padding: 5px 0; border-bottom: 1px solid #d3e0e3; break-inside: avoid; }
+  ol.q .n { flex: none; width: 22px; font-weight: 700; color: #0b6e79; font-variant-numeric: tabular-nums; }
+  footer { margin-top: 14px; font-size: 9pt; color: #4c636c; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Heter: הנחות ושאלות פתוחות לבירור עם הלקוח</h1>
+  <p>משימת בית, AI Solutions. Mockup למערכת ניהול חומרים מסוכנים.</p>
+</header>
+
+<h2>הנחות שנעשו</h2>
+<p class="intro">במקומות שבהם הרקע לא נתן תשובה, הנחתי הנחה סבירה. לכל הנחה מצוין על מה היא נשענת.</p>
+<table>
+  <tr><th></th><th>ההנחה</th><th>על מה היא נשענת</th></tr>
+  <tr><td class="n">1</td><td>מכסת מעבדה היא הקצאה פנימית שמחלקת הבטיחות רשאית לשנות. היתר הקמפוס הוא תקרה שרק הרגולטור משנה.</td><td class="why">הרקע מבחין בין "מכסה למעבדה" לבין "הכמות המותרת בהיתר".</td></tr>
+  <tr><td class="n">2</td><td>חוקרים ומנהלי מעבדות כבר מעדכנים מלאי בעצמם היום.</td><td class="why">כאב 2 מתאר עדכון מלאי במסך נפרד, שמורגש אצלם.</td></tr>
+  <tr><td class="n">3</td><td>הארגון קובע מדיניות לאימות עדכוני מלאי. הסף של 10 ק״ג הוא ערך לדוגמה בלבד.</td><td class="why">אין ברקע מדיניות כזו.</td></tr>
+  <tr><td class="n">4</td><td>כמות שנתית נספרת לפי רכש, ברמת קבוצת רעל בקמפוס.</td><td class="why">הרקע מזכיר "כמות שנתית" בלי הגדרה.</td></tr>
+  <tr><td class="n">5</td><td>לכל חומר בקטלוג יש מספר CAS, צפיפות, ושיעור שנספר בקבוצת הרעל.</td><td class="why">נדרש להמרה מאריזה לק״ג.</td></tr>
+  <tr><td class="n">6</td><td>Oracle Fusion ממשיכה להחזיק מק״ט לכל אריזה. Heter מוסיפה מעליה רשומת חומר אחת.</td><td class="why">הרקע קובע שלכל אריזה מק״ט נפרד.</td></tr>
+  <tr><td class="n">7</td><td>אפשר לקרוא מ-Oracle מלאי, הזמנות ודרישות, וליצור בו דרישת רכש, דרך ממשקי REST.</td><td class="why">קיים תיעוד לממשקים כאלה. לא אומת בסביבת הלקוח.</td></tr>
+  <tr><td class="n">8</td><td>צפיפות האתנול מעוגלת ל-0.8, כמו בדוגמה שברקע.</td><td class="why">כדי שהמספרים ב-Mockup יתאימו לדוגמה המקורית.</td></tr>
+  <tr><td class="n">9</td><td>הבטיחות רשאית להגדיל מכסת מעבדה לכל היותר עד מה שהמעבדה מחזיקה, ועוד המקום שנותר בהיתר הקמפוס.</td><td class="why">כדי שמכסת מעבדה לא תעלה על ההיתר. הכלל המדויק הוא שאלה 6.</td></tr>
+  <tr><td class="n">10</td><td>תוקף של הגדלת מכסה זמנית נרשם, אבל פקיעתו אינה ממומשת ב-Mockup.</td><td class="why">ראו שאלה 5.</td></tr>
+  <tr><td class="n">11</td><td>תנועה בין שתי מעבדות בקמפוס משנה את המלאי במעבדה, אבל לא את הכמות שנספרת מול היתר הקמפוס.</td><td class="why">החומר נשאר בקמפוס.</td></tr>
+  <tr><td class="n">12</td><td>סף האימות לעדכון מלאי מוצג ככמות קבועה. במימוש אמיתי סביר שיהיה יחסי למכסה של החומר.</td><td class="why">סף קבוע חסר משמעות לחומר שההיתר שלו הוא ק״ג בודדים. ראו שאלה 2.</td></tr>
+  <tr><td class="n">13</td><td>עלייה במלאי נספרת מיד. רק הפחתה יכולה להמתין לאימות.</td><td class="why">הפחתה מפנה מכסה, ולכן היא הכיוון שדורש בקרה.</td></tr>
+  <tr><td class="n">14</td><td>בגרסה הראשונה אפשר לבקש הגדלה של מכסת קבוצת רעל במעבדה. הגדלת מכסה של חומר בודד נשארת מחוץ לגרסה.</td><td class="why">מיקוד בתהליך אחד.</td></tr>
+</table>
+
+<h2>שאלות לפגישת ההמשך</h2>
+<p class="intro">השאלות שהייתי שואל את הלקוח כדי לאמת את ההנחות, לפני תחילת הפרויקט.</p>
+
+<h3>מלאי</h3>
+<ol class="q">
+  <li><span class="n">1</span><span>מי רשאי היום לעדכן מלאי, ובאילו סוגי תנועה?</span></li>
+  <li><span class="n">2</span><span>איזו מדיניות אימות רוצים לעדכון מלאי: סף כמותי, תדירות, אסמכתה, או אימות של כל עדכון?</span></li>
+  <li><span class="n">3</span><span>איך נרשם היום חומר שמגיע שלא דרך רכש (מתנה, שיתוף פעולה, העברה בין מעבדות)?</span></li>
+</ol>
+
+<h3>מכסות והיתרים</h3>
+<ol class="q">
+  <li><span class="n">4</span><span>איך מוגדרת הכמות השנתית: לפי רכש או לפי צריכה, ובאיזו תקופה?</span></li>
+  <li><span class="n">5</span><span>האם הבטיחות רשאית להגדיל מכסת מעבדה באופן זמני, ומה קורה כשהאישור פוקע?</span></li>
+  <li><span class="n">6</span><span>האם סכום מכסות המעבדות מוגבל לכמות שבהיתר, או רק הכמות המוחזקת בפועל?</span></li>
+</ol>
+
+<h3>קטלוג ומק״טים</h3>
+<ol class="q">
+  <li><span class="n">7</span><span>כשחומר כבר קיים ומסווג בקטלוג, ורק גודל האריזה חדש: האם נדרשת בדיקת בטיחות נוספת לפני פתיחת המק״ט, או שאפשר לפתוח אותו אוטומטית?</span></li>
+  <li><span class="n">8</span><span>מי בעל הסמכות לפתיחת מק״ט, והאם אפשר לעשות זאת דרך ממשק?</span></li>
+</ol>
+
+<h3>תהליך ואינטגרציה</h3>
+<ol class="q">
+  <li><span class="n">9</span><span>כשבדרישה יש שורה אחת שממתינה לאישור הבטיחות: האם אפשר להעביר לרכש את שאר השורות מיד, או שהדרישה כולה צריכה לחכות?</span></li>
+  <li><span class="n">10</span><span>איפה ינוהלו המכסות: ב-Oracle כמו היום, או ב-Heter עם סנכרון?</span></li>
+  <li><span class="n">11</span><span>האם מערכת חיצונית יכולה לקרוא מ-Oracle מלאי, הזמנות ודרישות, וליצור בו דרישת רכש? ואילו בדיקות מותאמות כבר רצות היום על דרישה ב-Oracle, שיפעלו גם על דרישה שמגיעה מ-Heter?</span></li>
+  <li><span class="n">12</span><span>מהן דרישות שמירת הנתונים והדיווח לרגולטור?</span></li>
+</ol>
+
+<h3>AI</h3>
+<ol class="q">
+  <li><span class="n">13</span><span>האם מותר לשלוח הצעות מחיר וגיליונות בטיחות למודל שפה בענן, או שנדרשת סביבה סגורה?</span></li>
+  <li><span class="n">14</span><span>האם יש מאגר של הצעות מחיר קיימות, שאפשר לבנות ממנו סט בדיקה?</span></li>
+</ol>
+
+<h2>כלי AI ששימשו בעבודה</h2>
+<table>
+  <tr><th>כלי</th><th>שימוש</th></tr>
+  <tr><td style="width:34%"><b>Claude Code</b></td><td>בניית ה-Mockup.</td></tr>
+  <tr><td><b>ChatGPT</b></td><td>סקירה ביקורתית של הפתרון ושל תסריט ההדגמה.</td></tr>
+  <tr><td><b>סוכני Claude נקיים, דרך Claude Code</b></td><td>בדיקת התוצר: ארבעה סבבים שבהם סוכן אחד קרא את הקוד וסוכן שני בדק את האתר בדפדפן, בלי לראות את תהליך הבנייה.</td></tr>
+</table>
+
+<footer>ה-Mockup החי: https://heter-mockup.vercel.app</footer>
+
+</body>
+</html>
