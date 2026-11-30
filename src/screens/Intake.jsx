@@ -1,0 +1,226 @@
+import { useEffect, useState } from 'react'
+
+import * as seed from '../data/seed.js'
+import { allMaterials, fmt, fmtDate } from '../state.js'
+import { Button, Card, Origin, Pill } from '../ui.jsx'
+
+const PRE_LABEL = {
+  permit_valid: (v) => `היתר רעלים בתוקף עד ${fmtDate(v)}`,
+  annual_count: (v) => `ספירה שנתית הוגשה ב-${fmtDate(v)}`,
+  annual_declaration: (v) => `הצהרה שנתית הוגשה ב-${fmtDate(v)}`,
+}
+
+export function Preconditions({ result }) {
+  return (
+    <ul className="space-y-1.5">
+      {result.preconditions.map((p) => (
+        <li key={p.id} className="flex items-center gap-2">
+          <Pill tone={p.pass ? 'ok' : 'bad'}>{p.pass ? 'תקין' : 'חוסם'}</Pill>
+          <span>{PRE_LABEL[p.id](p.value)}</span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+const STAGES = ['קורא את המסמך', 'מזהה שורות, כמויות ואריזות', 'מתאים לקטלוג החומרים']
+
+/** Screen 1: pick the lab and hand over the supplier quote. */
+export function Upload({ result, dispatch }) {
+  const [stage, setStage] = useState(-1)
+
+  useEffect(() => {
+    if (stage < 0) return undefined
+    const t = setTimeout(() => {
+      if (stage >= STAGES.length - 1) dispatch({ type: 'uploaded' })
+      else setStage(stage + 1)
+    }, 750)
+    return () => clearTimeout(t)
+  }, [stage, dispatch])
+
+  return (
+    <div className="grid gap-5 lg:grid-cols-[1.5fr_1fr]">
+      <Card>
+        <h1 className="text-[22px] font-bold">דרישת רכש חדשה</h1>
+        <p className="mt-1 text-muted">מעלים את הצעת המחיר של הספק, והמערכת מכינה ממנה טיוטת דרישה לבדיקה שלך.</p>
+
+        <div className="mt-5 rounded-card border-2 border-dashed border-line bg-sunken p-8 text-center">
+          {stage < 0 ? (
+            <>
+              <p className="text-[17px] font-semibold">גררו לכאן הצעת מחיר, PDF או Excel</p>
+              <p className="mt-1 text-muted">לצורך ההדגמה נטענת הצעה לדוגמה של {seed.quote.supplier}</p>
+              <Button className="mt-4" onClick={() => setStage(0)}>טען את הצעת המחיר לדוגמה</Button>
+            </>
+          ) : (
+            <ol className="mx-auto max-w-xs space-y-2 text-start">
+              {STAGES.map((label, i) => (
+                <li key={label} className={`flex items-center gap-2 ${i > stage ? 'text-muted' : 'font-semibold'}`}>
+                  <span className={`inline-block h-2.5 w-2.5 rounded-full ${i < stage ? 'bg-ok' : i === stage ? 'dot bg-primary' : 'bg-line'}`} />
+                  {label}
+                </li>
+              ))}
+            </ol>
+          )}
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-3 text-[14px] text-muted">
+          <Origin kind="sim" />
+          <span>תוצאת החילוץ קבועה מראש. במערכת אמיתית זה מודל שפה שמחזיר פלט מובנה.</span>
+        </div>
+        <p className="mt-3 text-[14px] text-muted">אין מסמך ספק? אפשר גם להזין שורות ביד (לא ממומש בהדגמה).</p>
+      </Card>
+
+      <Card>
+        <h2 className="text-[17px] font-bold">{seed.lab.name}</h2>
+        <p className="text-muted">{seed.campus.name}, {seed.lab.building}</p>
+        <h3 className="mt-4 mb-2 text-[14px] font-semibold text-muted">תנאים מקדימים להזמנה</h3>
+        <Preconditions result={result} />
+        <p className="mt-4 text-[13.5px] text-muted">מעבדה שלא הגישה ספירה או הצהרה שנתית נחסמת להזמנות, עוד לפני בדיקת המכסות.</p>
+      </Card>
+    </div>
+  )
+}
+
+const MATCH = {
+  exact: ['ok', 'התאמה ישירה'],
+  needs_confirmation: ['warn', 'נדרש אימות'],
+  no_match: ['bad', 'לא נמצאה התאמה'],
+  not_hazardous: ['mute', 'לא חומר מסוכן'],
+}
+
+const packText = (l) => `${l.qty} × ${fmt(l.pack.size)} ${{ L: 'ל׳', kg: 'ק״ג', box: 'קופסה' }[l.pack.unit]}`
+
+/** Screen 2: the source document next to what was extracted from it. */
+export function Verify({ s, result, dispatch }) {
+  const [sel, setSel] = useState(4)
+  const q = seed.quote
+  const line = q.lines.find((l) => l.n === sel)
+  const mat = allMaterials[line.match.materialId ?? line.match.proposedId]
+  const evalLine = result.lines.find((l) => l.n === sel)
+  const needsConfirm = q.lines.filter((l) => l.match.type === 'needs_confirmation' && !s.confirmed[l.n])
+  const total = q.lines.reduce((sum, l) => sum + l.qty * l.unitPriceIls, 0)
+
+  return (
+    <div className="space-y-5">
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Card>
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="text-[17px] font-bold">המסמך המקורי</h2>
+            <span className="text-[13.5px] text-muted">{q.fileName}</span>
+          </div>
+          <div dir="ltr" className="mt-3 rounded-card border border-line bg-white p-4 text-[13.5px] text-[#222]">
+            <div className="flex items-baseline justify-between border-b border-[#ccc] pb-2">
+              <strong className="text-[15px]">Alpha-Chem Lab Supply Ltd.</strong>
+              <span>Quotation {q.id} · {q.date}</span>
+            </div>
+            <table className="mt-2 w-full border-collapse">
+              <thead>
+                <tr className="text-left text-[12.5px] text-[#666]">
+                  <th className="py-1 font-medium">#</th><th className="font-medium">Description</th>
+                  <th className="font-medium">CAS</th><th className="text-right font-medium">Qty</th>
+                  <th className="text-right font-medium">Unit ₪</th>
+                </tr>
+              </thead>
+              <tbody>
+                {q.lines.map((l) => {
+                  const m = allMaterials[l.match.materialId ?? l.match.proposedId]
+                  const cas = l.match.type === 'needs_confirmation' ? '' : m?.cas ?? ''
+                  return (
+                    <tr key={l.n} onClick={() => setSel(l.n)}
+                      className={`cursor-pointer border-t border-[#eee] ${l.n === sel ? 'bg-[#fff3bf]' : 'hover:bg-[#f6f6f6]'}`}>
+                      <td className="py-1.5">{l.n}</td><td>{l.raw}</td><td>{cas}</td>
+                      <td className="text-right">{l.qty}</td><td className="text-right">{l.unitPriceIls}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+            <div className="mt-2 border-t border-[#ccc] pt-2 text-right">Total excl. VAT: ₪{total.toLocaleString('en-US')}</div>
+          </div>
+          <p className="mt-2 text-[13.5px] text-muted">בחירת שורה מדגישה את המקום במסמך שממנו נלקח המידע.</p>
+        </Card>
+
+        <Card>
+          <h2 className="text-[17px] font-bold">מה חולץ מהמסמך</h2>
+          <ul className="mt-3 divide-y divide-line">
+            {q.lines.map((l) => {
+              const m = allMaterials[l.match.materialId ?? l.match.proposedId]
+              const [tone, text] = MATCH[l.match.type]
+              const verified = l.match.type === 'exact' || l.match.type === 'not_hazardous' || s.confirmed[l.n]
+              return (
+                <li key={l.n}>
+                  <button type="button" onClick={() => setSel(l.n)}
+                    className={`flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-2 py-2.5 text-start ${l.n === sel ? 'bg-primary-soft' : 'hover:bg-sunken'}`}>
+                    <span className="num w-5 text-muted">{l.n}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-semibold">{m?.name ?? 'כפפות ניטריל, קופסה של 100'}</span>
+                      <span className="num block text-[13.5px] text-muted">{packText(l)}{m ? `, CAS ${m.cas}` : ''}</span>
+                    </span>
+                    <Pill tone={s.confirmed[l.n] ? 'ok' : tone}>{s.confirmed[l.n] ? 'אומת' : text}</Pill>
+                    {!verified && <Origin kind="ai" />}
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        </Card>
+      </div>
+
+      <Card>
+        <div className="flex flex-wrap items-center gap-3">
+          <h2 className="text-[17px] font-bold">שורה {line.n}: {mat?.name ?? 'כפפות ניטריל'}</h2>
+          <Pill tone={MATCH[line.match.type][0]}>{MATCH[line.match.type][1]}</Pill>
+        </div>
+        <p className="mt-1 text-muted">על מה מבוססת ההתאמה: {line.match.by}.</p>
+
+        {line.match.type === 'exact' && evalLine.sku?.status === 'exists' && (
+          <p className="mt-3">התאמה ישירה לפי מספר CAS היא חיפוש רגיל בקטלוג, לא מודל שפה. מק״ט ב-Oracle: <span className="num font-semibold">{evalLine.sku.code}</span>.</p>
+        )}
+
+        {line.match.type === 'exact' && evalLine.sku?.status === 'request_needed' && (
+          <div className="mt-3 rounded-card bg-primary-soft p-4">
+            <p className="font-semibold">החומר מוכר, אבל לאריזה של {fmt(line.pack.size)} ליטר אין מק״ט ב-Oracle.</p>
+            <p className="mt-1">בדיקת המכסה לא מחכה למק״ט, כי היא רצה על החומר עצמו ועל הכמות בק״ג. בקשת מק״ט מוכנה תישלח יחד עם הדרישה, במקום מייל למחלקת הבטיחות.</p>
+          </div>
+        )}
+
+        {line.match.type === 'needs_confirmation' && (
+          <div className="mt-3 rounded-card bg-warn-soft p-4">
+            <p className="font-semibold text-warn">{s.confirmed[line.n] ? 'אומת על ידך' : 'ה-AI לא בטוח, ולכן מבקש אימות'}</p>
+            <p className="mt-1">{line.match.doubt}</p>
+            <p className="mt-1 text-[14px] text-muted">הריכוז משפיע על החישוב: בתמיסה 37% רק 37% מהמשקל נספר בקבוצת הרעל.</p>
+            {!s.confirmed[line.n] && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button onClick={() => dispatch({ type: 'confirm_match', n: line.n, materialId: line.match.materialId })}>מאשרת, זו תמיסה 37%</Button>
+                <Button kind="secondary" disabled title="לא ממומש בהדגמה">זה חומר אחר</Button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {line.match.type === 'no_match' && (
+          <div className="mt-3 rounded-card border border-dashed border-primary p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-semibold">טיוטת רשומת חומר</p><Origin kind="ai" />
+            </div>
+            <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+              <dt className="text-muted">שם</dt><dd>{mat.name} ({mat.en})</dd>
+              <dt className="text-muted">CAS</dt><dd className="num">{mat.cas}</dd>
+              <dt className="text-muted">צפיפות</dt><dd className="num">{mat.densityKgPerL} ק״ג לליטר</dd>
+              <dt className="text-muted">קבוצת רעל מוצעת</dt><dd>{mat.groups.map((g) => seed.poisonGroups[g].name).join(', ')}</dd>
+              <dt className="text-muted">הערה</dt><dd>{mat.note}</dd>
+              <dt className="text-muted">מקור</dt><dd>{mat.source}</dd>
+            </dl>
+            <p className="mt-3 text-[14px] text-muted">זו טיוטה בלבד. את הסיווג ואת המכסה קובעת מחלקת הבטיחות, והשורה לא נספרת ולא נשלחת עד אז.</p>
+          </div>
+        )}
+
+        {line.match.type === 'not_hazardous' && <p className="mt-3">הפריט אינו חומר מסוכן ולכן עובר בלי בדיקת מכסה.</p>}
+      </Card>
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-muted">{needsConfirm.length ? `נותרה שורה אחת שדורשת אימות (שורה ${needsConfirm[0].n}).` : 'כל ההתאמות אומתו. אפשר להמשיך לבדיקת המכסה.'}</p>
+        <Button disabled={needsConfirm.length > 0} onClick={() => dispatch({ type: 'goto', step: 3 })}>המשך לבדיקת מכסה</Button>
+      </div>
+    </div>
+  )
+}

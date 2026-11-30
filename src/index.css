@@ -1,111 +1,142 @@
-:root {
-  --text: #6b6375;
-  --text-h: #08060d;
-  --bg: #fff;
-  --border: #e5e4e7;
-  --code-bg: #f4f3ec;
-  --accent: #aa3bff;
-  --accent-bg: rgba(170, 59, 255, 0.1);
-  --accent-border: rgba(170, 59, 255, 0.5);
-  --social-bg: rgba(244, 243, 236, 0.5);
-  --shadow:
-    rgba(0, 0, 0, 0.1) 0 10px 15px -3px, rgba(0, 0, 0, 0.05) 0 4px 6px -2px;
+@import 'tailwindcss';
 
-  --sans: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --heading: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --mono: ui-monospace, Consolas, monospace;
-
-  font: 18px/145% var(--sans);
-  letter-spacing: 0.18px;
-  color-scheme: light dark;
-  color: var(--text);
-  background: var(--bg);
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-
-  @media (max-width: 1024px) {
-    font-size: 16px;
-  }
+/* Design tokens. Variant "a" is design option 1 (glassware) as chosen; b to e are
+   the round-2 variations of it, switchable from the demo controls. */
+:root,
+[data-theme='a'] {
+  --bg: #f1f6f7;
+  --surface: #ffffff;
+  --sunken: #eaf2f3;
+  --ink: #10262e;
+  --muted: #4c636c;
+  --line: #d3e0e3;
+  --tick: #9fb8be;
+  --primary: #0b6e79;
+  --primary-ink: #ffffff;
+  --primary-soft: #e3f1f2;
+  --seg-2: #4a9aa3;
+  --seg-3: #a3ccd0;
+  --ok: #1f7a4d;
+  --ok-soft: #e6f3ec;
+  --warn: #8a5a00;
+  --warn-soft: #fbf1d9;
+  --bad: #a52c16;
+  --bad-strong: #c2371f;
+  --bad-soft: #fbeeeb;
+  --header-bg: #ffffff;
+  --header-ink: #10262e;
+  --header-accent: #0b6e79;
+  --radius: 4px;
+  --card-border: 1px solid var(--line);
+  --font: 'IBM Plex Sans Hebrew', system-ui, sans-serif;
+}
+[data-theme='b'] {
+  --header-bg: #0a4a52;
+  --header-ink: #ffffff;
+  --header-accent: #9fe0e6;
+}
+[data-theme='c'] {
+  --bg: #f1f4f9;
+  --sunken: #e8eef6;
+  --ink: #12233d;
+  --muted: #4b5d78;
+  --line: #d4dcea;
+  --tick: #a3b3cc;
+  --primary: #1f4e8c;
+  --primary-soft: #e4ecf7;
+  --seg-2: #5b86bd;
+  --seg-3: #b1c6e2;
+  --header-accent: #1f4e8c;
+}
+[data-theme='d'] {
+  --bg: #eaf2f3;
+  --line: #e1eaec;
+  --radius: 12px;
+  --card-border: 1px solid transparent;
+}
+[data-theme='e'] {
+  --bg: #f4f5f3;
+  --sunken: #ecefeb;
+  --line: #d9dfd8;
+  --tick: #a9b5a8;
+  --primary: #0a6b5c;
+  --primary-soft: #e2f1ed;
+  --seg-2: #4a9e8f;
+  --seg-3: #a6d1c8;
+  --header-accent: #0a6b5c;
+  --radius: 6px;
+  --font: Heebo, system-ui, sans-serif;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --text: #9ca3af;
-    --text-h: #f3f4f6;
-    --bg: #16171d;
-    --border: #2e303a;
-    --code-bg: #1f2028;
-    --accent: #c084fc;
-    --accent-bg: rgba(192, 132, 252, 0.15);
-    --accent-border: rgba(192, 132, 252, 0.5);
-    --social-bg: rgba(47, 48, 58, 0.5);
-    --shadow:
-      rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
-  }
-
-  #social .button-icon {
-    filter: invert(1) brightness(2);
-  }
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-primary: var(--primary);
+  --color-primary-ink: var(--primary-ink);
+  --color-primary-soft: var(--primary-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-bad: var(--bad);
+  --color-bad-strong: var(--bad-strong);
+  --color-bad-soft: var(--bad-soft);
+  --radius-card: var(--radius);
+  --font-sans: var(--font);
 }
 
+html { background: var(--bg); }
 body {
   margin: 0;
-}
-
-#root {
-  width: 1126px;
-  max-width: 100%;
-  margin: 0 auto;
-  text-align: center;
-  border-inline: 1px solid var(--border);
-  min-height: 100svh;
-  display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
-}
-
-h1,
-h2 {
-  font-family: var(--heading);
-  font-weight: 500;
-  color: var(--text-h);
-}
-
-h1 {
-  font-size: 56px;
-  letter-spacing: -1.68px;
-  margin: 32px 0;
-  @media (max-width: 1024px) {
-    font-size: 36px;
-    margin: 20px 0;
-  }
-}
-h2 {
-  font-size: 24px;
-  line-height: 118%;
-  letter-spacing: -0.24px;
-  margin: 0 0 8px;
-  @media (max-width: 1024px) {
-    font-size: 20px;
-  }
-}
-p {
-  margin: 0;
-}
-
-code,
-.counter {
-  font-family: var(--mono);
-  display: inline-flex;
-  border-radius: 4px;
-  color: var(--text-h);
-}
-
-code {
+  font-family: var(--font);
+  color: var(--ink);
+  background: var(--bg);
   font-size: 15px;
-  line-height: 135%;
-  padding: 4px 8px;
-  background: var(--code-bg);
+  line-height: 1.55;
+}
+.num { font-variant-numeric: tabular-nums; }
+.card { background: var(--surface); border: var(--card-border); border-radius: var(--radius); }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+/* The graduated scale: the one signature element of the design. */
+.scale {
+  position: relative;
+  display: flex;
+  height: 26px;
+  background-color: var(--sunken);
+  border: 1px solid var(--tick);
+  border-radius: 2px;
+  background-image: repeating-linear-gradient(
+    to left,
+    transparent 0,
+    transparent calc(100% / 12 - 1px),
+    var(--tick) calc(100% / 12 - 1px),
+    var(--tick) calc(100% / 12)
+  );
+}
+.scale.thin { height: 12px; background-image: none; }
+.scale > i { display: block; height: 100%; transition: width 0.35s ease; }
+.seg-1 { background: var(--primary); }
+.seg-2 { background: var(--seg-2); }
+.seg-3 { background: var(--seg-3); }
+.seg-over { background: repeating-linear-gradient(45deg, var(--bad-strong) 0 6px, #d96a55 6px 12px); }
+.seg-req { background: repeating-linear-gradient(45deg, var(--primary) 0 6px, var(--seg-2) 6px 12px); }
+.scale .limit {
+  position: absolute;
+  top: -6px;
+  bottom: -6px;
+  width: 0;
+  border-inline-end: 2px dashed var(--ink);
+  transition: inset-inline-start 0.35s ease;
+}
+
+@keyframes pulse-dot { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
+.dot { animation: pulse-dot 1s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .dot { animation: none; }
+  .scale > i, .scale .limit { transition: none; }
 }
