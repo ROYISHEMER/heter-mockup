@@ -186,7 +186,7 @@ export const quote = {
   id: 'Q-2026-4471',
   supplier: 'אלפא-כם אספקה למעבדות בע״מ',
   date: '2026-11-30',
-  fileName: 'הצעת מחיר Q-2026-4471.pdf',
+  fileName: 'Quote-Q-2026-4471.pdf',
   lines: [
     {
       n: 1, raw: 'Ethanol absolute ≥99.8% AR, 2.5L glass', qty: 4,

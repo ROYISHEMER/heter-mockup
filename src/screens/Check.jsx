@@ -49,7 +49,9 @@ function Levels({ line }) {
                   parts={[{ kg: c.totalKg - req, cls: 'seg-1' }, { kg: req, cls: c.pass ? 'seg-req' : 'seg-over' }]} />
               </td>
               <td className="py-2 pe-3 whitespace-nowrap"><Kg value={c.totalKg} of={c.limitKg} /></td>
-              <td className="py-2 text-end"><Pill tone={c.pass ? 'ok' : 'bad'}>{c.pass ? 'נבדק, תקין' : `חריגה של ${fmt(c.overKg)}`}</Pill></td>
+              <td className="py-2 text-end">{!c.pass && c.primaryLineN && c.primaryLineN !== line.n
+                  ? <Pill tone="warn">חריגה של {fmt(c.overKg)}, מטופלת בשורה {c.primaryLineN}</Pill>
+                  : <Pill tone={c.pass ? 'ok' : 'bad'}>{c.pass ? 'נבדק, תקין' : `חריגה של ${fmt(c.overKg)}`}</Pill>}</td>
             </tr>
           )
         })}

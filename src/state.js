@@ -94,7 +94,7 @@ export function reducer(s, a) {
         audit: log(s, 'Heter (AI)', {
           action: 'חילוץ שורות מהצעת מחיר',
           after: `${seed.quote.lines.length} שורות`,
-          source: seed.quote.fileName,
+          source: a.fileName ?? seed.quote.fileName,
           result: 'טיוטה, ממתינה לאימות משתמש',
         }),
       }

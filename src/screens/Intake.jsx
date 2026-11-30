@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 import * as seed from '../data/seed.js'
 import { allMaterials, fmt, fmtDate } from '../state.js'
@@ -25,18 +25,37 @@ export function Preconditions({ result }) {
 
 const STAGES = ['קורא את המסמך', 'מזהה שורות, כמויות ואריזות', 'מתאים לקטלוג החומרים']
 
+const SAMPLE = '/samples/Quote-Q-2026-4471'
+const ACCEPTED = /\.(pdf|xlsx|xls)$/i
+const sizeText = (bytes) => (bytes > 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`)
+
 /** Screen 1: pick the lab and hand over the supplier quote. */
 export function Upload({ result, dispatch }) {
   const [stage, setStage] = useState(-1)
+  const [file, setFile] = useState(null)
+  const [error, setError] = useState(null)
+  const [over, setOver] = useState(false)
+  const input = useRef(null)
 
   useEffect(() => {
     if (stage < 0) return undefined
     const t = setTimeout(() => {
-      if (stage >= STAGES.length - 1) dispatch({ type: 'uploaded' })
+      if (stage >= STAGES.length - 1) dispatch({ type: 'uploaded', fileName: file?.name ?? seed.quote.fileName })
       else setStage(stage + 1)
     }, 750)
     return () => clearTimeout(t)
-  }, [stage, dispatch])
+  }, [stage, dispatch, file])
+
+  const take = (f) => {
+    if (!f) return
+    if (!ACCEPTED.test(f.name)) {
+      setError(`הקובץ "${f.name}" אינו נתמך. אפשר להעלות PDF או Excel.`)
+      return
+    }
+    setError(null)
+    setFile({ name: f.name, size: f.size })
+    setStage(0)
+  }
 
   return (
     <div className="grid gap-5 lg:grid-cols-[1.5fr_1fr]">
@@ -44,27 +63,45 @@ export function Upload({ result, dispatch }) {
         <h1 className="text-[22px] font-bold">דרישת רכש חדשה</h1>
         <p className="mt-1 text-muted">מעלים את הצעת המחיר של הספק, והמערכת מכינה ממנה טיוטת דרישה לבדיקה שלך.</p>
 
-        <div className="mt-5 rounded-card border-2 border-dashed border-line bg-sunken p-8 text-center">
+        <div
+          onDragOver={(e) => { e.preventDefault(); setOver(true) }}
+          onDragLeave={() => setOver(false)}
+          onDrop={(e) => { e.preventDefault(); setOver(false); if (stage < 0) take(e.dataTransfer.files[0]) }}
+          className={`mt-5 rounded-card border-2 border-dashed p-8 text-center ${over ? 'border-primary bg-primary-soft' : 'border-line bg-sunken'}`}
+        >
           {stage < 0 ? (
             <>
               <p className="text-[17px] font-semibold">גררו לכאן הצעת מחיר, PDF או Excel</p>
-              <p className="mt-1 text-muted">לצורך ההדגמה נטענת הצעה לדוגמה של {seed.quote.supplier}</p>
-              <Button className="mt-4" onClick={() => setStage(0)}>טען את הצעת המחיר לדוגמה</Button>
+              <input ref={input} type="file" accept=".pdf,.xlsx,.xls" className="sr-only" aria-label="בחירת קובץ הצעת מחיר"
+                onChange={(e) => take(e.target.files[0])} />
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                <Button onClick={() => input.current.click()}>בחר קובץ</Button>
+                <Button kind="secondary" onClick={() => setStage(0)}>טען את הצעת המחיר לדוגמה</Button>
+              </div>
+              {error && <p className="mt-3 font-semibold text-bad" role="alert">{error}</p>}
             </>
           ) : (
-            <ol className="mx-auto max-w-xs space-y-2 text-start">
-              {STAGES.map((label, i) => (
-                <li key={label} className={`flex items-center gap-2 ${i > stage ? 'text-muted' : 'font-semibold'}`}>
-                  <span className={`inline-block h-2.5 w-2.5 rounded-full ${i < stage ? 'bg-ok' : i === stage ? 'dot bg-primary' : 'bg-line'}`} />
-                  {label}
-                </li>
-              ))}
-            </ol>
+            <>
+              <p className="num mb-3 font-semibold">{file ? `${file.name}, ${sizeText(file.size)}` : seed.quote.fileName}</p>
+              <ol className="mx-auto max-w-xs space-y-2 text-start">
+                {STAGES.map((label, i) => (
+                  <li key={label} className={`flex items-center gap-2 ${i > stage ? 'text-muted' : 'font-semibold'}`}>
+                    <span className={`inline-block h-2.5 w-2.5 rounded-full ${i < stage ? 'bg-ok' : i === stage ? 'dot bg-primary' : 'bg-line'}`} />
+                    {label}
+                  </li>
+                ))}
+              </ol>
+            </>
           )}
         </div>
+        <p className="mt-3 text-[14px]">
+          אין קובץ בהישג יד? הורידו את הצעת המחיר לדוגמה של {seed.quote.supplier}:{' '}
+          <a className="font-semibold text-primary underline" href={`${SAMPLE}.pdf`} download>PDF</a>{' או '}
+          <a className="font-semibold text-primary underline" href={`${SAMPLE}.xlsx`} download>Excel</a>.
+        </p>
         <div className="mt-3 flex flex-wrap items-center gap-3 text-[14px] text-muted">
           <Origin kind="sim" />
-          <span>תוצאת החילוץ קבועה מראש. במערכת אמיתית זה מודל שפה שמחזיר פלט מובנה.</span>
+          <span>תוצאת החילוץ קבועה מראש ואינה תלויה בקובץ שהועלה. במערכת אמיתית זה מודל שפה שמחזיר פלט מובנה.</span>
         </div>
         <p className="mt-3 text-[14px] text-muted">אין מסמך ספק? אפשר גם להזין שורות ביד (לא ממומש בהדגמה).</p>
       </Card>
@@ -105,7 +142,7 @@ export function Verify({ s, result, dispatch }) {
         <Card>
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-[17px] font-bold">המסמך המקורי</h2>
-            <span className="text-[13.5px] text-muted">{q.fileName}</span>
+            <a className="text-[13.5px] text-primary underline" href="/samples/Quote-Q-2026-4471.pdf" target="_blank" rel="noreferrer">פתח את הקובץ המקורי</a>
           </div>
           <div dir="ltr" className="mt-3 rounded-card border border-line bg-white p-4 text-[13.5px] text-[#222]">
             <div className="flex items-baseline justify-between border-b border-[#ccc] pb-2">
