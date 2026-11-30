@@ -309,6 +309,12 @@ export function Check({ s, result, dispatch }) {
   const [open, setOpen] = useState(firstProblem?.n ?? null)
   const count = (statuses) => result.lines.filter((l) => statuses.includes(l.status)).length
   const selfFix = count(SELF)
+  const req = s.requests
+  const decisions = req ? [
+    ...Object.entries(req.material).map(([id, d]) => [`סיווג ${allMaterials[id].name}`, d]),
+    ...Object.entries(req.sku).map(([, d]) => [`מק״ט ל${allMaterials[d.materialId].name}`, d]),
+    ...(req.exception ? [[`הגדלת מכסת ${seed.poisonGroups[req.exception.groupId].name}`, req.exception]] : []),
+  ].filter(([, d]) => d.status === 'rejected' || d.status === 'returned') : []
   const waitingInventory = Object.keys(s.pendingInventory).length
   const toSafety = count(['needs_safety', 'pending_material']) +
     result.lines.filter((l) => l.status === 'ok' && l.sku.status === 'request_needed').length + waitingInventory
@@ -326,6 +332,12 @@ export function Check({ s, result, dispatch }) {
           {toSafety > 0 && <Pill tone="warn">{toSafety} לטיפול הבטיחות</Pill>}
         </div>
       </div>
+
+      {decisions.map(([label, d]) => (
+        <p key={label} className={`rounded-card p-3.5 ${d.status === 'rejected' ? 'bg-bad-soft text-bad' : 'bg-warn-soft text-warn'}`} role="status">
+          <strong>מחלקת הבטיחות {d.status === 'rejected' ? 'דחתה' : 'החזירה להשלמה'}: {label}.</strong> נימוק: {d.decisionReason ?? d.reason}
+        </p>
+      ))}
 
       <ul className="space-y-3">
         {result.lines.map((l) => (
