@@ -8,9 +8,22 @@ const TONES = {
   mute: 'bg-sunken text-muted',
 }
 
-export function Pill({ tone = 'mute', children }) {
+// A small mark per tone, so a status is not carried by colour alone.
+const MARKS = {
+  ok: 'M3.5 8.5l3 3 6-6.5',
+  bad: 'M4.5 4.5l7 7M11.5 4.5l-7 7',
+  warn: 'M8 4v5M8 11.6v.4',
+}
+
+export function Pill({ tone = 'mute', icon = true, children }) {
+  const mark = icon && MARKS[tone]
   return (
-    <span className={`inline-block whitespace-nowrap rounded-full px-2.5 py-0.5 text-[13px] font-semibold ${TONES[tone]}`}>
+    <span className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-[13px] font-semibold ${TONES[tone]}`}>
+      {mark && (
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d={mark} />
+        </svg>
+      )}
       {children}
     </span>
   )
@@ -45,7 +58,7 @@ export function Origin({ kind, who }) {
     sim: ['warn', 'הדמיה'],
   }
   const [tone, text] = map[kind]
-  return <Pill tone={tone}>{text}</Pill>
+  return <Pill tone={tone} icon={kind === 'user'}>{text}</Pill>
 }
 
 /**
@@ -54,7 +67,8 @@ export function Origin({ kind, who }) {
  */
 export function Scale({ parts, limitKg, thin = false, label }) {
   const total = parts.reduce((s, p) => s + p.kg, 0)
-  const max = Math.max(limitKg, total) * 1.12
+  // The limit mark sits at the same place in every bar, unless the total runs past it.
+  const max = Math.max(limitKg * 1.25, total * 1.05)
   return (
     <div className="pt-1.5" role="img" aria-label={label}>
       <div className={`scale ${thin ? 'thin' : ''}`}>

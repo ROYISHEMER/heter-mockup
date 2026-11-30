@@ -47,7 +47,7 @@ function Levels({ line }) {
         const elsewhere = !c.pass && c.primaryLineN && c.primaryLineN !== line.n
         return (
           <li key={c.level + (c.groupId ?? '')}
-            className="grid items-center gap-x-4 gap-y-1 border-t border-line py-2 text-[14.5px] md:grid-cols-[minmax(0,1fr)_minmax(0,0.9fr)_auto_auto]">
+            className="grid items-center gap-x-4 gap-y-1 border-t border-line py-2 text-[14.5px] md:grid-cols-[minmax(0,1fr)_240px_190px_230px]">
             <span>{name}</span>
             <Scale thin limitKg={c.limitKg} label={`${name}: ${c.totalKg} מתוך ${c.limitKg}`}
               parts={[{ kg: Math.max(c.totalKg - req, 0), cls: 'seg-1' }, { kg: req, cls: c.pass ? 'seg-req' : 'seg-over' }]} />

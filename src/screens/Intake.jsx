@@ -24,6 +24,13 @@ export function Preconditions({ result }) {
 }
 
 const STAGES = ['קורא את המסמך', 'מזהה שורות, כמויות ואריזות', 'מתאים לקטלוג החומרים']
+// How long each stage stays on screen, so the lines have time to fill in.
+const STAGE_MS = [700, 1400, 1500]
+const NEXT_STEPS = [
+  ['טיוטת דרישה מוכנה', 'השורות מחולצות מהמסמך ומותאמות לקטלוג החומרים. מה שלא ודאי מסומן לאימות.'],
+  ['בדיקה מול המכסות וההיתר', 'כל שורה נבדקת בארבע רמות, ולכל חסימה יש הסבר: מה תופס את המכסה, ומה אפשר לעשות.'],
+  ['פנייה אחת לבטיחות, ומשם ל-Oracle', 'מה שבסמכות מחלקת הבטיחות נשלח אליה מוכן. אחרי ההחלטה הדרישה עוברת ל-Oracle Fusion.'],
+]
 
 const SAMPLE = '/samples/Quote-Q-2026-4471'
 const ACCEPTED = /\.(pdf|xlsx|xls)$/i
@@ -43,9 +50,26 @@ export function Upload({ s, result, dispatch }) {
     const t = setTimeout(() => {
       if (stage >= STAGES.length - 1) dispatch({ type: 'uploaded' })
       else dispatch({ type: 'upload_stage', stage: stage + 1 })
-    }, 750)
+    }, STAGE_MS[stage])
     return () => clearTimeout(t)
   }, [stage, dispatch])
+
+  // Lines, and then their matches, appear one after the other. How many are shown is
+  // computed from the time since the stage began, so the list always completes on
+  // time, even if the browser slows its timers down.
+  const total = seed.quote.lines.length
+  const [clock, setClock] = useState({ now: 0, rowsFrom: 0, namesFrom: 0 })
+  useEffect(() => {
+    if (stage < 1) return undefined
+    const key = stage === 1 ? 'rowsFrom' : 'namesFrom'
+    const tick = () => setClock((c) => ({ ...c, now: Date.now(), [key]: c[key] || Date.now() }))
+    const first = setTimeout(tick, 0)
+    const t = setInterval(tick, 70)
+    return () => { clearTimeout(first); clearInterval(t) }
+  }, [stage])
+  const since = (from) => (from ? Math.min(total, 1 + Math.floor((clock.now - from) / 140)) : 0)
+  const rowsShown = stage >= 2 ? total : since(clock.rowsFrom)
+  const namesShown = stage >= 2 ? since(clock.namesFrom) : 0
 
   const take = (f) => {
     if (!f) return
@@ -73,7 +97,7 @@ export function Upload({ s, result, dispatch }) {
     <div className="grid gap-5 lg:grid-cols-[1.5fr_1fr]">
       <Card>
         <h1 className="text-[22px] font-bold">דרישת רכש חדשה</h1>
-        <p className="mt-1 text-muted">מעלים את הצעת המחיר של הספק, והמערכת מכינה ממנה טיוטת דרישה לבדיקה.</p>
+        <p className="mt-1 max-w-[62ch] text-[16px]">Heter מקצרת את הדרך מהצעת המחיר של הספק לדרישת רכש ב-Oracle, ושומרת על כל בקרה של היתר הרעלים.</p>
 
         <div
           onDragOver={(e) => { e.preventDefault(); setOver(true) }}
@@ -95,7 +119,7 @@ export function Upload({ s, result, dispatch }) {
           ) : (
             <>
               <p className="num mb-3 font-semibold">{file ? `${file.name}, ${sizeText(file.size)}` : seed.quote.fileName}</p>
-              <ol className="mx-auto max-w-xs space-y-2 text-start">
+              <ol className="flex flex-wrap justify-center gap-x-6 gap-y-1">
                 {STAGES.map((label, i) => (
                   <li key={label} className={`flex items-center gap-2 ${i > stage ? 'text-muted' : 'font-semibold'}`}>
                     <span className={`inline-block h-2.5 w-2.5 rounded-full ${i < stage ? 'bg-ok' : i === stage ? 'dot bg-primary' : 'bg-line'}`} />
@@ -103,6 +127,23 @@ export function Upload({ s, result, dispatch }) {
                   </li>
                 ))}
               </ol>
+              {stage >= 1 && (
+                <ul className="mx-auto mt-4 max-w-2xl divide-y divide-line rounded-card border border-line bg-surface text-start text-[14px]" aria-label="שורות שחולצו מהמסמך">
+                  {seed.quote.lines.slice(0, Math.max(rowsShown, 1)).map((l, i) => {
+                    const m = allMaterials[l.match.materialId ?? l.match.proposedId]
+                    return (
+                      <li key={l.n} className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-3 py-1.5">
+                        <span className="num w-4 text-muted">{l.n}</span>
+                        <span dir="ltr" className="min-w-0 flex-1 truncate text-end text-muted">{l.raw}</span>
+                        <span className="num w-10 text-muted">× {l.qty}</span>
+                        <span className="w-[190px] font-semibold">
+                          {i < namesShown && (m?.name ?? 'לא חומר מסוכן')}
+                        </span>
+                      </li>
+                    )
+                  })}
+                </ul>
+              )}
             </>
           )}
         </div>
@@ -116,6 +157,19 @@ export function Upload({ s, result, dispatch }) {
           <span>תוצאת החילוץ קבועה מראש ואינה תלויה בקובץ שהועלה. במערכת אמיתית זה מודל שפה שמחזיר פלט מובנה.</span>
         </div>
         <p className="mt-3 text-[14px] text-muted">אין מסמך ספק? אפשר גם להזין שורות ביד (לא ממומש בהדגמה).</p>
+
+        <h2 className="mt-7 text-[15px] font-bold">מה קורה אחרי ההעלאה</h2>
+        <ol className="mt-2 grid gap-3 sm:grid-cols-3">
+          {NEXT_STEPS.map(([title, text], i) => (
+            <li key={title} className="rounded-card border border-line p-3.5">
+              <div className="flex items-baseline gap-2">
+                <span className="num text-[19px] font-bold text-primary">{i + 1}</span>
+                <span className="font-semibold">{title}</span>
+              </div>
+              <p className="mt-1 text-[14px] text-muted">{text}</p>
+            </li>
+          ))}
+        </ol>
       </Card>
 
       <Card>
