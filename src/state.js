@@ -42,6 +42,12 @@ export function initialState() {
     inventoryUpdateCount: {},
     requests: { exception: null, pastExceptions: [], material: {}, sku: {} },
     controlSeen: null,
+    // The quota-increase form as typed so far, so it survives a step or role change.
+    draft: {},
+    // Which poison group the researcher asked to request an increase for.
+    requestGroup: null,
+    // The engine result at the moment the ERP accepted the requisition.
+    frozenResult: null,
     labGroupQuotaOverrides: {},
     approvedMaterials: {},
     approvedSkus: {},
@@ -91,7 +97,8 @@ export function freshData(s) {
 // The screens work on the data read at the start. After a final check finds that the
 // ERP data moved, they switch to the fresh data.
 export const currentData = (s) => (s.refreshed ? freshData(s) : seed)
-export const evaluateState = (s) => evaluate(currentData(s), engineState(s))
+// After the hand-over the requisition is shown exactly as it was accepted.
+export const evaluateState = (s) => s.frozenResult ?? evaluate(currentData(s), engineState(s))
 
 /** Lines whose AI match still waits for a person to confirm it. */
 export const unconfirmedLines = (s) => s.lines.filter((l) => l.needsConfirmation && !s.confirmed[l.n])
@@ -109,8 +116,13 @@ export function safetyItems(s) {
   ]
 }
 
+const ENGINE = 'Heter (מנוע הכללים)'
+
 function log(s, who, entry) {
-  const minute = 12 + s.audit.length * 2
+  // The clock moves with user and system actions. Engine results are written in the
+  // same moment as the action that caused them.
+  const actions = s.audit.filter((e) => e.who !== ENGINE).length
+  const minute = 12 + (who === ENGINE ? Math.max(actions - 1, 0) : actions) * 2
   const t = `${String(9 + Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`
   const clean = Object.fromEntries(Object.entries(entry).filter(([, v]) => v !== undefined))
   return [...s.audit, { id: s.audit.length + 1, date: fmtDate(seed.DEMO_DATE), t, who, rulesVersion: RULES_VERSION, ...clean }]
@@ -121,10 +133,11 @@ const AVI = seed.users.safety.name
 const nameOf = (id) => allMaterials[id]?.name ?? 'כפפות ניטריל'
 const VERDICT = { approved: 'אישור', rejected: 'דחייה', returned: 'החזרה להשלמה' }
 
-// How an inventory change reaches the campus permit: a transfer to another lab
-// lowers the lab but leaves the material on campus.
+// How an inventory change reaches the campus permit: a move between two labs on
+// the campus changes the lab, but leaves the campus total as it was.
 function applyInventory(s, materialId, u) {
-  const campusKg = u.eventType === 'transfer' ? 0 : u.actualKg - u.recordedKg
+  const neutral = seed.declarationPolicy.campusNeutralEventTypes.includes(u.eventType)
+  const campusKg = neutral ? 0 : u.actualKg - u.recordedKg
   return {
     ...s,
     inventoryOverrides: { ...s.inventoryOverrides, [materialId]: u.actualKg },
@@ -148,15 +161,15 @@ function withdrawUnneededException(s) {
     requests: { ...s.requests, exception: { ...e, status: 'withdrawn' } },
     audit: log(s, 'Heter', {
       action: `ביטול בקשת הגדלת מכסה: ${seed.poisonGroups[e.groupId].name}`,
-      before: 'ממתין למחלקת הבטיחות', after: 'בוטלה', source: 'חישוב מנוע הכללים',
+      before: 'ממתינה למחלקת הבטיחות', after: 'בוטלה', source: 'חישוב מנוע הכללים',
       result: 'הדרישה עומדת במכסה הקיימת, הבקשה אינה נדרשת עוד',
     }),
   }
 }
 
 const MUTATIONS = new Set([
-  'upload_stage', 'uploaded', 'confirm_match', 'set_qty', 'remove_line', 'inventory_updated',
-  'send_to_safety', 'safety_decision',
+  'upload_stage', 'uploaded', 'confirm_match', 'set_qty', 'remove_line', 'restore_line',
+  'inventory_updated', 'send_to_safety', 'safety_decision', 'draft',
 ])
 
 const CONTROL_TEXT = {
@@ -191,7 +204,7 @@ function withControlLog(s) {
     seen[line.n] = text
     const before = s.controlSeen?.[line.n]
     if (before === text) continue
-    next = { ...next, audit: log(next, 'Heter (מנוע הכללים)', {
+    next = { ...next, audit: log(next, ENGINE, {
       action: `תוצאת בקרה, שורה ${line.n}: ${nameOf(line.materialId)}`,
       before, after: text, source: 'נתוני Oracle Fusion (מדומה) והדרישה',
       result: line.status === 'ok' ? 'עובר' : line.status === 'blocked' ? 'נחסם' : 'לא עובר',
@@ -221,7 +234,22 @@ function reduce(s, a) {
     case 'role':
       return { ...s, role: a.role }
     case 'goto':
-      return { ...s, step: a.step }
+      return { ...s, step: a.step, requestGroup: a.group ?? (a.step === 4 ? s.requestGroup : null) }
+    case 'draft':
+      return { ...s, draft: { ...s.draft, ...a.patch } }
+
+    case 'restore_line': {
+      if (s.lines.some((l) => l.n === a.n)) return s
+      const line = linesFromQuote(seed.quote).find((l) => l.n === a.n)
+      return clearFailedErp({
+        ...s, lines: [...s.lines, line].sort((x, y) => x.n - y.n),
+        audit: log(s, NOA, {
+          action: `החזרת שורה ${a.n}: ${nameOf(line.materialId)}`,
+          before: 'הוסרה מהדרישה', after: units(line.qty),
+          source: 'החלטת מגיש הדרישה', result: 'השורה חזרה לדרישה ונבדקת מחדש',
+        }),
+      })
+    }
     case 'flag': {
       // Once the extra requisition was seen by a final check it cannot be un-arrived.
       if (a.name === 'concurrent' && s.refreshed) return s
@@ -342,13 +370,16 @@ function reduce(s, a) {
       let pastExceptions = s.requests.pastExceptions
       if (r.exception) {
         const sameGroup = old?.groupId === r.exception.groupId
-        exception = sameGroup && old.status !== 'withdrawn'
-          ? { ...r.exception, previous: { status: old.status, reason: old.decisionReason } }
+        // The last refusal for this group, wherever it is kept.
+        const earlier = sameGroup ? old : [...pastExceptions].reverse().find((x) => x.groupId === r.exception.groupId)
+        const refused = earlier && (earlier.status === 'rejected' || earlier.status === 'returned')
+        exception = refused
+          ? { ...r.exception, previous: { status: earlier.status, reason: earlier.decisionReason } }
           : r.exception
         if (old && !sameGroup) pastExceptions = [...pastExceptions, old]
       }
       let next = {
-        ...s, step: 5,
+        ...s, step: 5, draft: {}, requestGroup: null,
         requests: {
           exception, pastExceptions,
           material: { ...s.requests.material, ...Object.fromEntries(Object.entries(r.material).map(([id, d]) => [id, carry(s.requests.material[id], d)])) },
@@ -358,14 +389,14 @@ function reduce(s, a) {
       for (const id of Object.keys(r.material)) {
         next = { ...next, audit: log(next, 'Heter (AI)', {
           action: `טיוטת חומר חדש: ${nameOf(id)}`,
-          after: 'נשלח לבדיקת הבטיחות', reason: r.material[id].note,
+          after: 'נשלחה לבדיקת הבטיחות', reason: r.material[id].note,
           source: allMaterials[id].source, result: 'טיוטה בלבד, הסיווג ייקבע בבטיחות',
         }) }
       }
       for (const n of Object.keys(r.sku)) {
         next = { ...next, audit: log(next, 'Heter', {
           action: `בקשת מק״ט לאריזה חדשה, שורה ${n}`,
-          before: 'אין מק״ט לאריזה', after: 'נשלח לאישור', reason: r.sku[n].note,
+          before: 'אין מק״ט לאריזה', after: 'נשלחה לאישור', reason: r.sku[n].note,
           source: 'קטלוג החומרים', result: 'החומר מסווג, חסר מק״ט לאריזה',
         }) }
       }
@@ -450,9 +481,12 @@ function reduce(s, a) {
         ...s,
         erp: { ...a.erp, attempts: (s.erp && s.erp.error === a.erp.error ? s.erp.attempts : 0) + 1 },
         refreshed: s.refreshed || a.erp.error === 'changed',
+        // Keep the accepted requisition exactly as it was when the ERP took it.
+        frozenResult: a.erp.ok ? evaluate(currentData(s), engineState(s)) : null,
         audit: log(s, 'Heter', {
-          action: 'בדיקה חוזרת לפני העברה ל-Oracle',
-          source: 'נתונים עדכניים מ-Oracle Fusion (מדומה)', result: a.result,
+          action: a.erp.error === 'erp_unavailable' ? 'ניסיון העברה ל-Oracle' : 'בדיקה חוזרת לפני העברה ל-Oracle',
+          source: a.erp.error === 'erp_unavailable' ? 'Oracle Fusion (מדומה): אין מענה' : 'נתונים עדכניים מ-Oracle Fusion (מדומה)',
+          result: a.result,
           before: s.erp?.ok ? undefined : 'טרם נשלח',
           after: a.erp.erpNumber ? `${a.erp.erpNumber} (מדומה)` : undefined,
         }),

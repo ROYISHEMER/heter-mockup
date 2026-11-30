@@ -2,7 +2,7 @@ import { useState } from 'react'
 
 import * as seed from '../data/seed.js'
 import { declareInventory, maxQtyThatPasses } from '../engine/rules.js'
-import { bucketOf, sendable } from '../requests.js'
+import { bucketOf, exceptionFor, sendable } from '../requests.js'
 import { allMaterials, count, currentData, engineState, fmt, fmtDate, LEVEL_LABEL, safetyItems, units } from '../state.js'
 import { Button, Card, Field, inputCls, Kg, Origin, Pill, Scale } from '../ui.jsx'
 
@@ -117,8 +117,8 @@ function InventoryForm({ s, line, check, dispatch, onClose }) {
     <div className="mt-4 rounded-card border border-primary bg-primary-soft p-4">
       <h4 className="font-bold">עדכון מלאי בפועל</h4>
       <p className="mt-1 text-[14px] text-muted">
-        העדכון נעשה בהרשאת עדכון המלאי שכבר יש לך. לפי מדיניות הארגון (ערכים לדוגמה), הפחתה של עד {policy.verificationAboveKg} ק״ג נכנסת לתוקף מיד. הפחתה גדולה יותר, או עדכון חוזר לאותו חומר, נשלחים לאימות מחלקת הבטיחות ואינם נספרים עד אז.
-        {earlier > 0 && ' לחומר הזה כבר נעשה עדכון, ולכן העדכון הבא יישלח לאימות.'}
+        העדכון נעשה בהרשאת עדכון המלאי שכבר יש לך. לפי מדיניות הארגון (ערכים לדוגמה), הפחתה של עד {policy.verificationAboveKg} ק״ג נכנסת לתוקף מיד. הפחתה גדולה יותר, או הפחתה חוזרת לאותו חומר, נשלחות לאימות מחלקת הבטיחות ואינן נספרות עד אז. עלייה במלאי נספרת תמיד מיד.
+        {earlier > 0 && ' לחומר הזה כבר נעשה עדכון, ולכן הפחתה נוספת תישלח לאימות.'}
       </p>
       <div className="mt-3 grid gap-3 md:grid-cols-[150px_260px_minmax(0,1fr)]">
         <Field label="מלאי בפועל, ק״ג" hint={`רשום כעת: ${fmt(current)} ק״ג`}>
@@ -201,7 +201,8 @@ function MaterialProblem({ s, line, check, allowed, dispatch }) {
           {inventoryNote}{' '}
           {passesAt >= 0
             ? `אם המלאי בפועל הוא ${fmt(passesAt)} ק״ג או פחות, ההזמנה עומדת במכסה.`
-            : 'גם בלי מלאי, הכמות שבהזמנה וההתחייבויות הקיימות עוברות את המכסה.'}
+            : committed > 0 ? 'גם בלי מלאי, הכמות שבהזמנה וההתחייבויות הקיימות עוברות את המכסה.'
+            : 'הכמות שבהזמנה לבדה עוברת את המכסה שנקבעה לחומר.'}
         </p>
       </div>
 
@@ -223,9 +224,10 @@ function MaterialProblem({ s, line, check, allowed, dispatch }) {
       )}
       {allowed === 0 && !pending && (
         <p className="mt-3 text-muted">
-          {passesAt >= 0 ? 'אין כרגע כמות שעומדת במכסה. אפשר לעדכן את המלאי בפועל, או להסיר את השורה.' : 'אין כמות שעומדת במכסה שנקבעה לחומר. אפשר להסיר את השורה, או לפנות למחלקת הבטיחות לגבי המכסה.'}
+          {passesAt >= 0 ? 'אין כרגע כמות שעומדת במכסה. אפשר לעדכן את המלאי בפועל, או להסיר את השורה.' : 'אין כמות שעומדת במכסה שנקבעה לחומר. אפשר להסיר את השורה מהדרישה.'}
         </p>
       )}
+      <p className="mt-3 text-[13.5px] text-muted">בקשה להגדלת מכסה של חומר בודד אינה חלק מהגרסה הזו. בגרסה הראשונה אפשר לבקש מכאן הגדלה של מכסת קבוצת רעל בלבד.</p>
     </div>
   )
 }
@@ -246,7 +248,7 @@ function HardProblem({ line, check, allowed, dispatch }) {
       <p className="mt-3">זו תקרה שקבע הרגולטור. מחלקת הבטיחות אינה רשאית לאשר חריגה ממנה, ולכן אין כאן מסלול של בקשת חריגה.</p>
       {holders.length > 0 && (
         <table className="mt-3 w-full max-w-md border-collapse text-[14.5px]">
-          <thead><tr className="text-[13.5px] text-muted"><th className="pb-1 text-start font-medium">מי מחזיק היום בקמפוס</th><th className="pb-1 text-end font-medium">ק״ג</th></tr></thead>
+          <thead><tr className="text-[13.5px] text-muted"><th className="pb-1 text-start font-medium">מי החזיק בקמפוס בתחילת הדרישה, לפי Oracle</th><th className="pb-1 text-end font-medium">ק״ג</th></tr></thead>
           <tbody>{holders.map((h) => (
             <tr key={h.lab} className="border-t border-line"><td className="py-1.5">{h.lab}</td><td className="num py-1.5 text-end">{fmt(h.kg)}</td></tr>
           ))}</tbody>
@@ -268,6 +270,7 @@ function GroupProblem({ s, line, check, allowed, campus, dispatch }) {
   const e = s.requests.exception
   const requested = e?.groupId === check.groupId ? e.status : null
   const otherPending = e && e.groupId !== check.groupId && e.status === 'pending'
+  const tooSmall = requested === 'pending' && e.toKg < check.totalKg
   return (
     <div className="mt-1">
       <p className="rounded-card bg-warn-soft p-3.5 text-warn">
@@ -286,11 +289,11 @@ function GroupProblem({ s, line, check, allowed, campus, dispatch }) {
         </tbody>
       </table>
       <p className="mt-3">מכסת מעבדה היא הקצאה פנימית, ומחלקת הבטיחות רשאית להגדיל אותה כל עוד נשאר מקום בהיתר הקמפוס. כרגע בהיתר: <span className="num">{fmt(campus.totalKg)} מתוך {fmt(campus.limitKg)} ק״ג</span>.</p>
-      {requested === 'pending' && <p className="mt-3 rounded-card bg-sunken p-3.5 font-semibold">בקשת הגדלת המכסה נשלחה וממתינה להחלטת מחלקת הבטיחות.</p>}
+      {requested === 'pending' && <p className="mt-3 rounded-card bg-sunken p-3.5 font-semibold">בקשת הגדלת המכסה נשלחה וממתינה להחלטת מחלקת הבטיחות.{tooSmall ? ` שימו לב: המכסה שהתבקשה (${fmt(e.toKg)} ק״ג) כבר אינה מכסה את הדרישה (${fmt(check.totalKg)} ק״ג), ולכן לא תוכל להיות מאושרת כפי שהיא.` : ''}</p>}
       {otherPending && <p className="mt-3 rounded-card bg-sunken p-3.5 font-semibold">בקשת הגדלה למכסת {seed.poisonGroups[e.groupId].name} ממתינה כרגע להחלטה. אפשר לבקש הגדלה נוספת אחרי שתתקבל.</p>}
       <div className="mt-4 flex flex-wrap gap-2">
         {requested !== 'pending' && !otherPending && (
-          <Button onClick={() => dispatch({ type: 'goto', step: 4 })}>{requested && requested !== 'withdrawn' && requested !== 'approved' ? 'בקשה חוזרת להגדלת מכסה' : 'בקשת הגדלת מכסה'}</Button>
+          <Button onClick={() => dispatch({ type: 'goto', step: 4, group: check.groupId })}>{requested && requested !== 'withdrawn' && requested !== 'approved' ? 'בקשה חוזרת להגדלת מכסה' : 'בקשת הגדלת מכסה'}</Button>
         )}
         {allowed > 0 && allowed < line.qty && (
           <Button kind="secondary" onClick={() => dispatch({ type: 'set_qty', n: line.n, qty: allowed, materialId: line.materialId, reason: 'התאמה לכמות המותרת במכסת המעבדה', result: 'עומד במכסה' })}>
@@ -328,9 +331,10 @@ function LineCard({ s, line, result, open, onToggle, dispatch }) {
     [tone, text] = [materialRequest === 'rejected' ? 'bad' : 'warn', `הסיווג ${refused[materialRequest]}`]
   } else if (line.status === 'pending_material' && !materialRequest) {
     text = 'נדרש סיווג בבטיחות'
-  } else if (line.status === 'needs_safety' && refused[s.requests.exception?.status]) {
-    [tone, text] = [s.requests.exception.status === 'rejected' ? 'bad' : 'warn', `בקשת ההגדלה ${s.requests.exception.status === 'rejected' ? 'נדחתה' : 'הוחזרה להשלמה'}`]
-  } else if (line.status === 'needs_safety' && s.requests.exception?.status === 'pending') {
+  } else if (line.status === 'needs_safety' && refused[exceptionFor(s, line)?.status]) {
+    const st = exceptionFor(s, line).status
+    ;[tone, text] = [st === 'rejected' ? 'bad' : 'warn', `בקשת ההגדלה ${st === 'rejected' ? 'נדחתה' : 'הוחזרה להשלמה'}`]
+  } else if (line.status === 'needs_safety' && exceptionFor(s, line)?.status === 'pending') {
     text = 'ממתין להחלטת הבטיחות'
   }
   const SKU_PILL = {
@@ -348,6 +352,7 @@ function LineCard({ s, line, result, open, onToggle, dispatch }) {
   const groups = m ? m.groups.length : 0
   const locked = Boolean(s.erp?.ok)
   const [invOpen, setInvOpen] = useState(false)
+  const [confirmRemove, setConfirmRemove] = useState(false)
   // On a line whose material quota passes, the inventory can still be corrected.
   const passingMaterial = line.checks.find((c) => c.level === 'material_lab' && c.pass)
 
@@ -413,9 +418,23 @@ function LineCard({ s, line, result, open, onToggle, dispatch }) {
                 ? <p className="rounded-card bg-warn-soft p-3.5 font-semibold text-warn">עדכון המלאי ל-{fmt(s.pendingInventory[line.materialId].actualKg)} ק״ג נשלח לאימות מחלקת הבטיחות, ועדיין לא נספר.</p>
                 : <Button kind="quiet" className="!px-2" onClick={() => setInvOpen(true)}>עדכון מלאי בפועל, כולל חומר שהתקבל שלא דרך רכש</Button>
           )}
-          {!resolved && !locked && (
-            <div className="border-t border-line pt-3">
-              <Button kind="quiet" className="!px-2 text-bad hover:!bg-bad-soft" onClick={() => dispatch({ type: 'remove_line', n: line.n })}>הסרת השורה מהדרישה</Button>
+          {!locked && (!resolved || line.qty !== q.qty) && (
+            <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
+              {line.qty !== q.qty && (
+                <Button kind="quiet" className="!px-2" onClick={() => dispatch({ type: 'set_qty', n: line.n, qty: q.qty, materialId: line.materialId, reason: 'שחזור הכמות מהצעת המחיר', result: 'נבדק מחדש' })}>
+                  שחזור הכמות מהצעת המחיר: {units(q.qty)}
+                </Button>
+              )}
+              {!resolved && (confirmRemove ? (
+                <>
+                  <span className="font-semibold">להסיר את השורה מהדרישה?</span>
+                  <Button kind="danger" className="!py-1" onClick={() => dispatch({ type: 'remove_line', n: line.n })}>כן, הסרה</Button>
+                  <Button kind="quiet" className="!py-1" onClick={() => setConfirmRemove(false)}>ביטול</Button>
+                  <span className="text-[13.5px] text-muted">אפשר להחזיר אותה אחר כך ממסך אימות השורות.</span>
+                </>
+              ) : (
+                <Button kind="quiet" className="!px-2 text-bad hover:!bg-bad-soft" onClick={() => setConfirmRemove(true)}>הסרת השורה מהדרישה</Button>
+              ))}
             </div>
           )}
         </div>
@@ -447,7 +466,8 @@ export function Check({ s, result, dispatch }) {
     note = 'כל השורות עומדות בכל רמות הבקרה.'
     action = <Button onClick={() => dispatch({ type: 'goto', step: 6 })}>המשך לשליחה</Button>
   } else if (out.hasNew) {
-    note = out.returned ? 'יש פניות שמחלקת הבטיחות החזירה להשלמה. אפשר להשלים ולשלוח אותן שוב, או להסיר את השורות.'
+    note = out.returned === 1 ? 'מחלקת הבטיחות החזירה פנייה אחת להשלמה. אפשר להשלים ולשלוח אותה שוב, או להסיר את השורה.'
+      : out.returned ? 'יש פניות שמחלקת הבטיחות החזירה להשלמה. אפשר להשלים ולשלוח אותן שוב, או להסיר את השורות.'
       : buckets.yours > 0 ? 'אפשר לפנות למחלקת הבטיחות כבר עכשיו. לשליחה ל-Oracle צריך לטפל גם בשורות שבסמכותך.'
       : 'כל מה שבסמכותך טופל. נותרו נושאים שבסמכות מחלקת הבטיחות.'
     action = <Button onClick={() => dispatch({ type: 'goto', step: 4 })}>המשך: פנייה למחלקת הבטיחות</Button>

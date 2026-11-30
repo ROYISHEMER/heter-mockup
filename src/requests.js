@@ -8,7 +8,9 @@ const backToYou = (status) => status === 'rejected' || status === 'returned'
 
 export function sendable(s, result) {
   const e = s.requests.exception
-  const failingGroup = Object.values(result.groups).map((g) => g.lab).find((c) => !c.pass)
+  const failingGroups = Object.values(result.groups).map((g) => g.lab).filter((c) => !c.pass)
+  // The group the researcher clicked on, if it is still over quota; otherwise the first one.
+  const failingGroup = failingGroups.find((c) => c.groupId === s.requestGroup) ?? failingGroups[0]
   const failing = failingGroup && e?.status !== 'pending' ? failingGroup : null
   const materials = result.lines.filter(
     (l) => l.status === 'pending_material' && canSend(s.requests.material[l.materialId]?.status),
@@ -22,9 +24,16 @@ export function sendable(s, result) {
     pendingCount: safetyItems(s).filter((i) => i.status === 'pending').length,
     // Pending items hold the requisition only while it is not otherwise ready.
     blocking: result.status !== 'ready' && safetyItems(s).some((i) => i.status === 'pending'),
-    returned: [...materials, ...skus].some((l) => (s.requests.material[l.materialId] ?? s.requests.sku[l.n])?.status === 'returned')
-      || (Boolean(failing) && e?.status === 'returned'),
+    returned: [...materials, ...skus].filter((l) => (s.requests.material[l.materialId] ?? s.requests.sku[l.n])?.status === 'returned').length
+      + (failing && e?.groupId === failing.groupId && e.status === 'returned' ? 1 : 0),
   }
+}
+
+/** The quota-increase request that is about the poison group this line is over, if any. */
+export function exceptionFor(s, line) {
+  const groupId = line.checks.find((c) => c.level === 'group_lab' && !c.pass && c.primaryLineN === line.n)?.groupId
+  const e = s.requests.exception
+  return e && e.groupId === groupId ? e : null
 }
 
 /** Which of three buckets a line is in: passing, waiting on the researcher, or on safety. */
@@ -37,7 +46,7 @@ export function bucketOf(s, line) {
   if (line.status === 'pending_material') {
     return backToYou(s.requests.material[line.materialId]?.status) ? 'yours' : 'safety'
   }
-  if (line.status === 'needs_safety') return backToYou(s.requests.exception?.status) ? 'yours' : 'safety'
+  if (line.status === 'needs_safety') return backToYou(exceptionFor(s, line)?.status) ? 'yours' : 'safety'
   if (line.status === 'over_quota' && s.pendingInventory[line.materialId]) return 'safety'
   return 'yours'
 }

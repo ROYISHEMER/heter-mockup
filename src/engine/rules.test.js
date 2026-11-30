@@ -485,12 +485,12 @@ describe('inventory update direction and reason for verification', () => {
   })
 
   test('material received outside procurement must be counted, and raises the inventory', () => {
-    const d = declareInventory(policy, input({ actualKg: 14, eventType: 'received_other' }))
+    const d = declareInventory(policy, input({ actualKg: 14, eventType: 'received_external' }))
     expect(d).toMatchObject({ ok: true, reductionKg: -2, effective: true })
   })
 
   test('receiving material cannot lower the inventory', () => {
-    expect(declareInventory(policy, input({ eventType: 'received_other' })).error).toBe('direction_mismatch')
+    expect(declareInventory(policy, input({ eventType: 'received_external' })).error).toBe('direction_mismatch')
   })
 
   test('says why verification is needed', () => {
@@ -575,5 +575,25 @@ describe('what an inventory update changes at the campus permit', () => {
     const base = evaluate(seed, baseState()).groups.FL
     const used = evaluate(seed, { ...baseState(), inventoryOverrides: { ethanol: 5 } }).groups.FL
     expect(used.campus.totalKg).toBe(Math.round((base.campus.totalKg - 7) * 1000) / 1000)
+  })
+})
+
+describe('an inventory increase is the cautious direction', () => {
+  const policy = seed.declarationPolicy
+  const input = (over = {}) => ({
+    permissions: ['inventory.update'], recordedKg: 5, actualKg: 9, reason: 'x', eventType: 'received_external', ...over,
+  })
+
+  test('it counts at once, even as a repeat update, so it can never be skipped at hand-over', () => {
+    expect(declareInventory(policy, input({ declarationsLast30Days: 3 }))).toMatchObject({ ok: true, effective: true })
+  })
+
+  test('material from another lab on campus is a valid way to raise the inventory', () => {
+    expect(declareInventory(policy, input({ eventType: 'received_internal' })).ok).toBe(true)
+  })
+
+  test('the verification threshold is compared on the exact reduction', () => {
+    const d = declareInventory(policy, input({ recordedKg: 12, actualKg: 1.9996, eventType: 'consumption' }))
+    expect(d.requiresVerification).toBe(true)
   })
 })

@@ -28,11 +28,10 @@ function Timeline({ s, result }) {
   const sent = Boolean(s.erp?.ok)
   const ready = result.status === 'ready' || sent
   const items = safetyItems(s)
-  const approvedAny = items.some((i) => i.status === 'approved')
   const [note, settled] = safetyNote(items)
   const steps = [
     ['בדיקות מקדימות', ready, ready ? 'כל רמות הבקרה והתנאים הנוספים תקינים' : 'יש שורות שעדיין לא עומדות בבקרה'],
-    ['החלטות מחלקת הבטיחות', settled && ready && (approvedAny || !items.length), note],
+    ['החלטות מחלקת הבטיחות', settled && ready, note],
     ['בדיקה חוזרת וקליטה ב-Oracle Fusion', sent, sent ? `מספר דרישה ${s.erp.erpNumber}` : 'טרם נשלח'],
     ['סבב האישורים הארגוני ב-Oracle', false, sent ? 'ממתין. קליטה ב-Oracle אינה אישור רכש.' : 'יתחיל אחרי הקליטה'],
   ]

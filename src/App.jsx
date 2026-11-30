@@ -85,7 +85,7 @@ export default function App() {
             </div>
             <div className="text-[13.5px] leading-tight">
               <div className="font-semibold">{user.name}</div>
-              <div className="opacity-80">{user.role}</div>
+              <div className="opacity-80 max-sm:hidden">{user.role}</div>
             </div>
             <DemoControls s={s} dispatch={dispatch} />
           </div>
@@ -94,7 +94,7 @@ export default function App() {
 
       {!isSafety && (
         <nav aria-label="שלבי הדרישה" className="border-b border-line bg-surface">
-          <ol className="mx-auto flex max-w-[1180px] flex-wrap gap-x-1 px-5">
+          <ol className="mx-auto flex max-w-[1180px] gap-x-1 overflow-x-auto px-5 whitespace-nowrap sm:flex-wrap">
             {STEPS.map((label, i) => {
               const n = i + 1
               const state = n === step ? 'now' : n < step ? 'done' : 'todo'

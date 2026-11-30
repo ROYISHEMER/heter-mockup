@@ -275,17 +275,22 @@ export function declareInventory(policy, input) {
   if (!(actualKg >= 0) || !Number.isFinite(actualKg)) return { ok: false, error: 'invalid_quantity' }
   if (!policy.eventTypes[eventType]) return { ok: false, error: 'event_type_required' }
   if (policy.reasonRequired && !reason?.trim()) return { ok: false, error: 'reason_required' }
-  const reductionKg = r(recordedKg - actualKg)
-  if (reductionKg === 0) return { ok: false, error: 'no_change' }
+  const exactReductionKg = recordedKg - actualKg
+  const reductionKg = r(exactReductionKg)
+  if (Math.abs(exactReductionKg) < EPS) return { ok: false, error: 'no_change' }
   // The kind of event must agree with the direction of the change.
   const raises = policy.raisingEventTypes.includes(eventType)
   const lowers = policy.loweringEventTypes.includes(eventType)
-  if ((reductionKg < 0 && !raises) || (reductionKg > 0 && !lowers)) {
+  if ((exactReductionKg < 0 && !raises) || (exactReductionKg > 0 && !lowers)) {
     return { ok: false, error: 'direction_mismatch' }
   }
+  // Only a reduction can free quota, so only a reduction may wait for verification.
+  // An increase is the cautious direction and always counts at once.
   let verificationReason = null
-  if (declarationsLast30Days >= policy.maxSelfUpdatesPer30Days) verificationReason = 'repeat_update'
-  if (reductionKg > policy.verificationAboveKg) verificationReason = 'above_threshold'
+  if (exactReductionKg > 0) {
+    if (declarationsLast30Days >= policy.maxSelfUpdatesPer30Days) verificationReason = 'repeat_update'
+    if (exactReductionKg > policy.verificationAboveKg + EPS) verificationReason = 'above_threshold'
+  }
   return {
     ok: true, reductionKg, verificationReason,
     requiresVerification: verificationReason !== null, effective: verificationReason === null,

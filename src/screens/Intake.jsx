@@ -236,8 +236,13 @@ export function Verify({ s, result, dispatch }) {
             : classified(line) ? <Pill tone="ok">סווג בבטיחות</Pill>
             : <Pill tone={MATCH[line.match.type][0]}>{MATCH[line.match.type][1]}</Pill>}
         </div>
-        <p className="mt-1 text-muted">על מה מבוססת ההתאמה: {line.match.by}.</p>
-        {removed(line.n) && <p className="mt-3 rounded-card bg-sunken p-3.5">השורה הוסרה מהדרישה במסך בדיקת המכסה, ולא תישלח ל-Oracle.</p>}
+        <p className="mt-1 text-muted">{classified(line) ? 'החומר לא היה בקטלוג. מחלקת הבטיחות סיווגה אותו במסגרת הדרישה הזו.' : `על מה מבוססת ההתאמה: ${line.match.by}.`}</p>
+        {removed(line.n) && (
+          <div className="mt-3 flex flex-wrap items-center gap-3 rounded-card bg-sunken p-3.5">
+            <span>השורה הוסרה מהדרישה במסך בדיקת המכסה, ולא תישלח ל-Oracle.</span>
+            {!s.erp?.ok && <Button kind="secondary" className="!py-1" onClick={() => dispatch({ type: 'restore_line', n: line.n })}>החזרת השורה לדרישה</Button>}
+          </div>
+        )}
 
         {line.match.type === 'exact' && evalLine?.sku?.status === 'exists' && (
           <p className="mt-3">התאמה ישירה לפי מספר CAS היא חיפוש רגיל בקטלוג, לא מודל שפה. מק״ט ב-Oracle: <span className="num font-semibold">{evalLine.sku.code}</span>.</p>
@@ -273,13 +278,16 @@ export function Verify({ s, result, dispatch }) {
         {line.match.type === 'no_match' && (
           <div className="mt-3 rounded-card border border-dashed border-primary p-4">
             <div className="flex flex-wrap items-center gap-2">
-              <p className="font-semibold">טיוטת רשומת חומר</p><Origin kind="ai" />
+              <p className="font-semibold">{classified(line) ? 'רשומת החומר, כפי שסווגה בבטיחות' : 'טיוטת רשומת חומר'}</p>
+              {!classified(line) && <Origin kind="ai" />}
             </div>
             <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
               <dt className="text-muted">שם</dt><dd>{mat.name} ({mat.en})</dd>
               <dt className="text-muted">CAS</dt><dd className="num">{mat.cas}</dd>
               <dt className="text-muted">צפיפות</dt><dd className="num">{mat.densityKgPerL} ק״ג לליטר</dd>
-              <dt className="text-muted">קבוצת רעל מוצעת</dt><dd>{mat.groups.map((g) => seed.poisonGroups[g].name).join(', ')}</dd>
+              <dt className="text-muted">{classified(line) ? 'קבוצת רעל' : 'קבוצת רעל מוצעת'}</dt><dd>{mat.groups.map((g) => seed.poisonGroups[g].name).join(', ')}</dd>
+              {classified(line) && <><dt className="text-muted">מכסה למעבדה</dt><dd className="num">{fmt(s.approvedMaterials[line.match.proposedId].quotaKg)} ק״ג</dd></>}
+              {classified(line) && <><dt className="text-muted">מק״ט ב-Oracle</dt><dd className="num">{s.approvedMaterials[line.match.proposedId].sku} (מדומה)</dd></>}
               <dt className="text-muted">הערה</dt><dd>{mat.note}</dd>
               <dt className="text-muted">מקור</dt><dd>{mat.source}</dd>
             </dl>
@@ -296,8 +304,10 @@ export function Verify({ s, result, dispatch }) {
       </Card>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-muted">{needsConfirm.length ? `נותרה שורה אחת שדורשת אימות (שורה ${needsConfirm[0].n}).` : 'כל ההתאמות אומתו. אפשר להמשיך לבדיקת המכסה.'}</p>
-        <Button disabled={needsConfirm.length > 0} onClick={() => dispatch({ type: 'goto', step: 3 })}>המשך לבדיקת מכסה</Button>
+        <p className="text-muted">{s.erp?.ok ? 'הדרישה כבר נקלטה ב-Oracle ואינה ניתנת לשינוי כאן.' : needsConfirm.length ? `נותרה שורה אחת שדורשת אימות (שורה ${needsConfirm[0].n}).` : 'כל ההתאמות אומתו. אפשר להמשיך לבדיקת המכסה.'}</p>
+        {s.erp?.ok
+          ? <Button onClick={() => dispatch({ type: 'goto', step: 6 })}>לשליחה ותיעוד</Button>
+          : <Button disabled={needsConfirm.length > 0} onClick={() => dispatch({ type: 'goto', step: 3 })}>המשך לבדיקת מכסה</Button>}
       </div>
     </div>
   )

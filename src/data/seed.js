@@ -177,11 +177,14 @@ export const declarationPolicy = {
     transfer: 'העברה למעבדה אחרת',
     disposal: 'פינוי כפסולת',
     count_correction: 'תיקון ספירה',
-    received_other: 'קבלת חומר שלא דרך רכש (מתנה, שיתוף פעולה, העברה ממעבדה אחרת)',
+    received_external: 'קבלת חומר מחוץ לקמפוס שלא דרך רכש (מתנה, שיתוף פעולה)',
+    received_internal: 'קבלת חומר ממעבדה אחרת בקמפוס',
   },
   // The kind of event must agree with the direction of the change.
   loweringEventTypes: ['consumption', 'transfer', 'disposal', 'count_correction'],
-  raisingEventTypes: ['count_correction', 'received_other'],
+  raisingEventTypes: ['count_correction', 'received_external', 'received_internal'],
+  // Moves between labs on the same campus do not change the campus permit total.
+  campusNeutralEventTypes: ['transfer', 'received_internal'],
 }
 
 // The supplier quote the researcher uploads. `raw` is the text as it appears in the

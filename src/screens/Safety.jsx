@@ -2,7 +2,7 @@ import { useState } from 'react'
 
 import * as seed from '../data/seed.js'
 import { canApproveLabGroupIncrease, toKg, validateMaterialQuota } from '../engine/rules.js'
-import { sendable } from '../requests.js'
+import { bucketOf, sendable } from '../requests.js'
 import { allMaterials, count, currentData, engineState, fmt, fmtDate, safetyItems } from '../state.js'
 import { Button, Card, Field, inputCls, Origin, Pill } from '../ui.jsx'
 
@@ -64,18 +64,29 @@ export function Request({ s, result, dispatch }) {
   const limits = out.failing
     ? canApproveLabGroupIncrease(currentData(s), engineState(s), out.failing.groupId, out.failing.totalKg)
     : null
-  const suggested = out.failing ? Math.min(Math.ceil(out.failing.totalKg / 5) * 5, Math.floor(limits.maxQuotaKg)) : 0
-  const [toKgText, setToKgText] = useState(String(again?.toKg ?? suggested))
-  const [until, setUntil] = useState(again?.until ?? '2027-02-28')
-  const [reason, setReason] = useState(again?.reason ?? '')
+  // A round number above the need, never above what the permit leaves, never below the need.
+  const need = out.failing?.totalKg ?? 0
+  const suggested = out.failing ? Math.min(Math.ceil(need / 5) * 5, limits.maxQuotaKg) : 0
+  // What was typed so far lives in the app state, per poison group, so it survives a
+  // step or role change. An earlier request is reused only if it still covers the need.
+  const g = out.failing?.groupId
+  const draft = s.draft
+  const setDraft = (patch) => { dispatch({ type: 'draft', patch }); setError(null) }
+  const toKgText = draft[`toKg:${g}`] ?? String(again && again.toKg >= need && again.toKg <= (limits?.maxQuotaKg ?? 0) ? again.toKg : suggested)
+  const until = draft[`until:${g}`] ?? again?.until ?? '2027-02-28'
+  const reason = draft[`reason:${g}`] ?? again?.reason ?? ''
+  const notes = draft.notes ?? {}
+  const setToKgText = (v) => setDraft({ [`toKg:${g}`]: v })
+  const setUntil = (v) => setDraft({ [`until:${g}`]: v })
+  const setReason = (v) => setDraft({ [`reason:${g}`]: v })
+  const setNotes = (v) => setDraft({ notes: v })
   const [error, setError] = useState(null)
-  const [notes, setNotes] = useState({})
   // Items the safety department returned: the researcher says what was completed.
   const returnedOf = (kind, key) => (s.requests[kind][key]?.status === 'returned' ? s.requests[kind][key] : null)
   const group = out.failing && seed.poisonGroups[out.failing.groupId]
   const campus = out.failing && result.groups[out.failing.groupId].campus
   const requested = toKgText.trim() === '' ? NaN : Number(toKgText)
-  const edit = (set) => (e) => { set(e.target.value); setError(null) }
+  const edit = (set) => (e) => set(e.target.value)
 
   if (s.erp?.ok) return <Submitted s={s} dispatch={dispatch} />
 
@@ -150,7 +161,7 @@ export function Request({ s, result, dispatch }) {
               <Field label="נימוק">
                 <textarea className={inputCls} rows={3} value={reason} onChange={edit(setReason)} placeholder="למה נדרשת הכמות, ולכמה זמן" />
               </Field>
-              <button type="button" className="mt-1 text-[13.5px] text-primary underline" onClick={() => { setReason(SAMPLE_REASON); setError(null) }}>מילוי נימוק לדוגמה</button>
+              <button type="button" className="mt-1 text-[13.5px] text-primary underline" onClick={() => setReason(SAMPLE_REASON)}>מילוי נימוק לדוגמה</button>
             </div>
           </div>
         )}
@@ -162,13 +173,13 @@ export function Request({ s, result, dispatch }) {
               {out.materials.map((l) => (
                 <li key={l.n}>
                   <div className="flex flex-wrap items-center gap-2"><Pill tone="warn">חומר חדש</Pill>{allMaterials[l.materialId].name}: טיוטת רשומה לסיווג <Origin kind="ai" /></div>
-                  <Completion request={returnedOf('material', l.materialId)} value={notes[`material:${l.materialId}`] ?? ''} onChange={(v) => { setNotes({ ...notes, [`material:${l.materialId}`]: v }); setError(null) }} />
+                  <Completion request={returnedOf('material', l.materialId)} value={notes[`material:${l.materialId}`] ?? ''} onChange={(v) => setNotes({ ...notes, [`material:${l.materialId}`]: v })} />
                 </li>
               ))}
               {out.skus.map((l) => (
                 <li key={l.n}>
                   <div className="flex flex-wrap items-center gap-2"><Pill tone="info">מק״ט</Pill>{allMaterials[l.materialId].name}: אריזה חדשה של חומר מסווג</div>
-                  <Completion request={returnedOf('sku', l.n)} value={notes[`sku:${l.n}`] ?? ''} onChange={(v) => { setNotes({ ...notes, [`sku:${l.n}`]: v }); setError(null) }} />
+                  <Completion request={returnedOf('sku', l.n)} value={notes[`sku:${l.n}`] ?? ''} onChange={(v) => setNotes({ ...notes, [`sku:${l.n}`]: v })} />
                 </li>
               ))}
             </ul>
@@ -192,7 +203,7 @@ export function Request({ s, result, dispatch }) {
             <div><dt className="text-[13.5px] text-muted">מה מבוקש</dt><dd>הגדלת מכסת {group.name} ב{seed.lab.name.split(' · ')[0]} מ-{fmt(out.failing.limitKg)} ל-{Number.isFinite(requested) ? fmt(requested) : '?'} ק״ג{until ? `, עד ${fmtDate(until)}` : ''}.</dd></div>
             <div><dt className="text-[13.5px] text-muted">המצב היום</dt><dd>{fmt(out.failing.heldKg)} ק״ג מוחזקים כבר, ועוד {fmt(out.failing.orderKg)} ק״ג בדרישה הזו.</dd></div>
             <div><dt className="text-[13.5px] text-muted">היתר הקמפוס</dt><dd className="num">{fmt(campus.totalKg)} מתוך {fmt(campus.limitKg)} ק״ג כולל הדרישה. נותרו {fmt(limits.campusHeadroomKg)} ק״ג.</dd></div>
-            <div><dt className="text-[13.5px] text-muted">נימוק המבקשת</dt><dd>{reason.trim() || 'טרם נכתב'}</dd></div>
+            <div><dt className="text-[13.5px] text-muted">נימוק מגיש הדרישה</dt><dd>{reason.trim() || 'טרם נכתב'}</dd></div>
           </dl>
           <p className="mt-4 rounded-card bg-sunken p-3 text-[13.5px] text-muted">הסיכום מרכז נתונים שכבר קיימים במערכת ואת הנימוק כלשונו. הוא אינו ממליץ ואינו מוסיף נימוקים.</p>
         </Card>
@@ -302,7 +313,7 @@ export function SafetyDesk({ s, result, dispatch }) {
           <h1 className="text-[22px] font-bold">פניות לטיפול</h1>
           <p className="text-muted">{seed.lab.name}, דרישה של {seed.users.researcher.name}</p>
         </div>
-        <Pill tone={open ? 'warn' : 'ok'}>{open ? count(open, 'פנייה אחת ממתינה להחלטה', 'פניות ממתינות להחלטה') : 'כל הפניות טופלו'}</Pill>
+        <Pill tone={open ? 'warn' : 'ok'}>{open ? count(open, 'פנייה אחת ממתינה להחלטה', 'פניות ממתינות להחלטה') : 'אין פניות פתוחות'}</Pill>
       </div>
 
       {Object.entries(req.material).map(([id, r]) => <MaterialTask key={id} s={s} id={id} request={r} dispatch={dispatch} />)}
@@ -354,7 +365,7 @@ export function SafetyDesk({ s, result, dispatch }) {
           <div className="grid gap-4 md:grid-cols-2">
             <dl className="space-y-2">
               <div><dt className="text-[13.5px] text-muted">מה מבוקש</dt><dd className="num">מ-{fmt(e.fromKg)} ל-{fmt(e.toKg)} ק״ג, עד {fmtDate(e.until)}</dd></div>
-              <div><dt className="text-[13.5px] text-muted">נימוק המבקשת</dt><dd>{e.reason}</dd></div>
+              <div><dt className="text-[13.5px] text-muted">נימוק מגיש הדרישה</dt><dd>{e.reason}</dd></div>
               <div><dt className="text-[13.5px] text-muted">מצב המעבדה כולל הדרישה</dt><dd className="num">{fmt(lab.totalKg)} ק״ג, מתוכם {fmt(lab.heldKg)} מוחזקים כבר</dd></div>
             </dl>
             <div className="rounded-card bg-sunken p-3.5">
@@ -369,7 +380,7 @@ export function SafetyDesk({ s, result, dispatch }) {
 
       {open === 0 && (
         <Card className="flex flex-wrap items-center justify-between gap-3">
-          <p>כל הפניות טופלו. ההחלטות נרשמו ביומן הביקורת, והדרישה חזרה למגיש הדרישה.</p>
+          <p>{items.some((i) => ['approved', 'rejected', 'returned'].includes(i.status)) ? 'כל הפניות טופלו. ההחלטות נרשמו ביומן הביקורת, והדרישה חזרה למגיש הדרישה.' : 'אין פניות פתוחות. הפניות שנשלחו בוטלו, כי אינן נדרשות עוד.'}</p>
           <Button onClick={() => { dispatch({ type: 'role', role: 'researcher' }); dispatch({ type: 'goto', step: result.status === 'ready' ? 6 : 3 }) }}>חזרה לתצוגת החוקרת</Button>
         </Card>
       )}
@@ -385,19 +396,22 @@ export function Waiting({ s, result, dispatch }) {
   const open = items.filter((i) => i.status === 'pending').length
   const approved = items.filter((i) => i.status === 'approved').length
   const out = sendable(s, result)
+  // Whose move is it: lines that wait for the researcher come first.
+  const yours = result.lines.filter((l) => bucketOf(s, l) === 'yours').length
   let heading = 'לא נשלחה פנייה למחלקת הבטיחות'
   let note = null
-  if (open && !ready) heading = 'הדרישה ממתינה למחלקת הבטיחות'
-  else if (ready && open) {
+  if (ready && open) {
     heading = 'הדרישה מוכנה לשליחה'
     note = 'אימות מלאי שעדיין פתוח אצל מחלקת הבטיחות אינו מעכב את הדרישה.'
-  } else if (ready && items.length) {
+  } else if (ready) {
     heading = approved ? 'הפניות טופלו, והדרישה מוכנה לשליחה' : 'אין פניות פתוחות, והדרישה מוכנה לשליחה'
-  } else if (items.length) {
-    heading = 'מחלקת הבטיחות השיבה, ויש שורות שעדיין לא פתורות'
+  } else if (yours > 0 || out.hasNew) {
+    heading = open ? 'יש שורות שממתינות לטיפול שלך, ויש פניות אצל מחלקת הבטיחות' : 'יש שורות שממתינות לטיפול שלך'
     note = out.hasNew
-      ? 'אפשר להשלים ולשלוח פנייה מתוקנת, להקטין כמות או להסיר שורה. הפירוט במסך בדיקת המכסה.'
-      : 'כדי להמשיך יש להקטין כמות או להסיר שורה במסך בדיקת המכסה.'
+      ? 'אפשר להשלים ולשלוח פנייה למחלקת הבטיחות, להקטין כמות או להסיר שורה. הפירוט במסך בדיקת המכסה.'
+      : 'כדי להמשיך יש לטפל בשורות במסך בדיקת המכסה: להקטין כמות, לעדכן מלאי או להסיר שורה.'
+  } else if (open) {
+    heading = 'הדרישה ממתינה למחלקת הבטיחות'
   }
   return (
     <Card>
@@ -407,7 +421,7 @@ export function Waiting({ s, result, dispatch }) {
       <div className="mt-5 flex flex-wrap items-center gap-3">
         {open > 0 && <Button onClick={() => dispatch({ type: 'role', role: 'safety' })}>לצורך ההדגמה: מעבר לתצוגת אחראי הרעלים</Button>}
         {ready && <Button kind={open ? 'secondary' : 'primary'} onClick={() => dispatch({ type: 'goto', step: 6 })}>המשך לשליחה</Button>}
-        {!ready && !open && <Button onClick={() => dispatch({ type: 'goto', step: 3 })}>חזרה לבדיקת המכסה</Button>}
+        {!ready && (yours > 0 || out.hasNew || !open) && <Button kind={open ? 'secondary' : 'primary'} onClick={() => dispatch({ type: 'goto', step: 3 })}>חזרה לבדיקת המכסה</Button>}
       </div>
     </Card>
   )
