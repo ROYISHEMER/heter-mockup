@@ -16,7 +16,6 @@ export const fmtDate = (iso) => (iso ? iso.split('-').reverse().map(Number).join
 
 export function initialState() {
   return {
-    theme: 'a',
     role: 'researcher',
     step: 1,
     uploaded: false,
@@ -81,9 +80,7 @@ export function reducer(s, a) {
   switch (a.type) {
     case 'reset':
       erpClient = createErpClient()
-      return { ...initialState(), theme: s.theme }
-    case 'theme':
-      return { ...s, theme: a.theme }
+      return initialState()
     case 'role':
       return { ...s, role: a.role }
     case 'goto':

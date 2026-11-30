@@ -1,9 +1,7 @@
 @import 'tailwindcss';
 
-/* Design tokens. Variant "a" is design option 1 (glassware) as chosen; b to e are
-   the round-2 variations of it, switchable from the demo controls. */
-:root,
-[data-theme='a'] {
+/* Design tokens: the "glassware" direction with the dark header, as chosen. */
+:root {
   --bg: #f1f6f7;
   --surface: #ffffff;
   --sunken: #eaf2f3;
@@ -23,51 +21,13 @@
   --bad: #a52c16;
   --bad-strong: #c2371f;
   --bad-soft: #fbeeeb;
-  --header-bg: #ffffff;
-  --header-ink: #10262e;
-  --header-accent: #0b6e79;
+  --header-bg: #0a4a52;
+  --header-ink: #ffffff;
+  --header-accent: #9fe0e6;
   --radius: 4px;
   --card-border: 1px solid var(--line);
   --font: 'IBM Plex Sans Hebrew', system-ui, sans-serif;
 }
-[data-theme='b'] {
-  --header-bg: #0a4a52;
-  --header-ink: #ffffff;
-  --header-accent: #9fe0e6;
-}
-[data-theme='c'] {
-  --bg: #f1f4f9;
-  --sunken: #e8eef6;
-  --ink: #12233d;
-  --muted: #4b5d78;
-  --line: #d4dcea;
-  --tick: #a3b3cc;
-  --primary: #1f4e8c;
-  --primary-soft: #e4ecf7;
-  --seg-2: #5b86bd;
-  --seg-3: #b1c6e2;
-  --header-accent: #1f4e8c;
-}
-[data-theme='d'] {
-  --bg: #eaf2f3;
-  --line: #e1eaec;
-  --radius: 12px;
-  --card-border: 1px solid transparent;
-}
-[data-theme='e'] {
-  --bg: #f4f5f3;
-  --sunken: #ecefeb;
-  --line: #d9dfd8;
-  --tick: #a9b5a8;
-  --primary: #0a6b5c;
-  --primary-soft: #e2f1ed;
-  --seg-2: #4a9e8f;
-  --seg-3: #a6d1c8;
-  --header-accent: #0a6b5c;
-  --radius: 6px;
-  --font: Heebo, system-ui, sans-serif;
-}
-
 @theme inline {
   --color-bg: var(--bg);
   --color-surface: var(--surface);

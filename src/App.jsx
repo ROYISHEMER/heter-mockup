@@ -8,23 +8,13 @@ import { Submit } from './screens/Submit.jsx'
 import { evaluateState, initialState, reducer } from './state.js'
 
 const STEPS = ['הצעת מחיר', 'אימות שורות', 'בדיקת מכסה', 'פנייה לבטיחות', 'מחלקת הבטיחות', 'שליחה ותיעוד']
-const THEMES = [['a', 'מקורי'], ['b', 'כותרת כהה'], ['c', 'כחול'], ['d', 'רך ומעוגל'], ['e', 'ירקרק, גופן Heebo']]
 
 function DemoControls({ s, dispatch }) {
   return (
     <details className="relative">
       <summary className="cursor-pointer list-none rounded-card border border-current/30 px-3 py-1.5 text-[13.5px] font-semibold">בקרת הדגמה</summary>
       <div className="card absolute end-0 z-10 mt-2 w-72 p-4 text-ink shadow-lg">
-        <p className="text-[13px] font-semibold text-muted">גרסת עיצוב</p>
-        <div className="mt-1.5 flex flex-wrap gap-1.5">
-          {THEMES.map(([id, label]) => (
-            <button key={id} type="button" onClick={() => dispatch({ type: 'theme', theme: id })}
-              className={`rounded-card border px-2 py-1 text-[13px] ${s.theme === id ? 'border-primary bg-primary text-primary-ink' : 'border-line'}`}>
-              {label}
-            </button>
-          ))}
-        </div>
-        <p className="mt-4 text-[13px] font-semibold text-muted">תרחישי שגיאה</p>
+        <p className="text-[13px] font-semibold text-muted">תרחישי שגיאה</p>
         {[['concurrent', 'דרישה נוספת נכנסה בינתיים'], ['erpDown', 'Oracle אינה זמינה']].map(([name, label]) => (
           <label key={name} className="mt-1.5 flex items-center gap-2 text-[14px]">
             <input type="checkbox" checked={s.flags[name]} onChange={(e) => dispatch({ type: 'flag', name, value: e.target.checked })} />
@@ -46,7 +36,6 @@ export default function App() {
   const user = seed.users[s.role]
   const isSafety = s.role === 'safety'
 
-  useEffect(() => { document.documentElement.dataset.theme = s.theme }, [s.theme])
   useEffect(() => { window.scrollTo(0, 0) }, [s.step, s.role])
 
   const reachable = (n) => n === 1 || (s.uploaded && (n !== 5 || Boolean(s.requests)))
