@@ -311,11 +311,12 @@ function RequestState({ what, request }) {
   if (!status) return <p>{what} תישלח למחלקת הבטיחות יחד עם הפנייה. השורה לא תישלח ל-Oracle עד להחלטה.</p>
   if (status === 'approved') return null
   return (
-    <p className={status === 'pending' ? '' : 'rounded-card bg-bad-soft p-3.5 text-bad'}>
+    <p className={status === 'pending' || status === 'withdrawn' ? '' : 'rounded-card bg-bad-soft p-3.5 text-bad'}>
       <strong>{what} {DECISION[status]}.</strong>
       {request.reason ? ` נימוק: ${request.reason}.` : ''}
       {status === 'rejected' && ' כדי להגיש את שאר הדרישה אפשר להסיר את השורה.'}
       {status === 'returned' && ' אפשר לשלוח שוב את הפנייה, או להסיר את השורה.'}
+      {status === 'withdrawn' && ' זה קרה כשהשורה הוסרה מהדרישה. עכשיו שהשורה חזרה, הפנייה תישלח שוב יחד עם הפנייה למחלקת הבטיחות.'}
       {status === 'pending' && ' השורה לא תישלח ל-Oracle עד להחלטה.'}
     </p>
   )
@@ -336,6 +337,8 @@ function LineCard({ s, line, result, open, onToggle, dispatch }) {
     ;[tone, text] = [st === 'rejected' ? 'bad' : 'warn', `בקשת ההגדלה ${st === 'rejected' ? 'נדחתה' : 'הוחזרה להשלמה'}`]
   } else if (line.status === 'needs_safety' && exceptionFor(s, line)?.status === 'pending') {
     text = 'ממתין להחלטת הבטיחות'
+  } else if (line.status === 'over_quota' && s.pendingInventory[line.materialId]) {
+    [tone, text] = ['warn', 'ממתין לאימות מלאי בבטיחות']
   }
   const SKU_PILL = {
     rejected: ['bad', 'בקשת המק״ט נדחתה'], returned: ['warn', 'בקשת המק״ט הוחזרה להשלמה'], pending: ['info', 'ממתין למק״ט'],

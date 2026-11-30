@@ -2,7 +2,9 @@
 // is waiting. Shared by the quota check screen and the request screen.
 import { safetyItems } from './state.js'
 
-const canSend = (status) => status !== 'pending' && status !== 'rejected' && status !== 'withdrawn'
+// Not yet sent, returned for completion, or withdrawn together with a line that has
+// since been restored: all of these can be sent (again).
+const canSend = (status) => status !== 'pending' && status !== 'rejected'
 // A decision that hands the next move back to the researcher.
 const backToYou = (status) => status === 'rejected' || status === 'returned'
 

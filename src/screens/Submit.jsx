@@ -1,4 +1,5 @@
 import { finalCheck, RULES_VERSION } from '../engine/rules.js'
+import { sendable } from '../requests.js'
 import { allMaterials, count, engineState, erp, freshData, REQUISITION_ID, safetyItems } from '../state.js'
 import { Button, Card, Origin } from '../ui.jsx'
 
@@ -11,7 +12,8 @@ const COMPARE = [
   ['שחזור החלטה', 'איסוף ידני ממסכים וממיילים', 'יומן ביקורת אחד, עם מקור הנתון וגרסת הכלל'],
 ]
 
-function safetyNote(items) {
+function safetyNote(items, toSend) {
+  if (toSend) return [items.length ? 'יש פנייה שעוד לא נשלחה למחלקת הבטיחות' : 'טרם נשלחה פנייה למחלקת הבטיחות', false]
   if (!items.length) return ['לא נדרשו', true]
   const n = (status) => items.filter((i) => i.status === status).length
   const parts = [
@@ -28,7 +30,7 @@ function Timeline({ s, result }) {
   const sent = Boolean(s.erp?.ok)
   const ready = result.status === 'ready' || sent
   const items = safetyItems(s)
-  const [note, settled] = safetyNote(items)
+  const [note, settled] = safetyNote(items, !sent && sendable(s, result).hasNew)
   const steps = [
     ['בדיקות מקדימות', ready, ready ? 'כל רמות הבקרה והתנאים הנוספים תקינים' : 'יש שורות שעדיין לא עומדות בבקרה'],
     ['החלטות מחלקת הבטיחות', settled && ready, note],
